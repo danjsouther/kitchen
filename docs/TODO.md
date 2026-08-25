@@ -13,17 +13,6 @@ tier.
 
 ## Medium
 
-- [ ] **Meal prep: let a planned meal span multiple days on the calendar**
-  ```
-  PlannedMeal.date (packages/backend/prisma/schema.prisma) is a single Date, so
-  a batch-cooked meal eaten across several days has no way to occupy more than
-  one calendar cell today — it either gets duplicated as separate entries (no
-  shared cook session) or only shows on the day it was cooked. Needs a
-  date-range or leftover-linked representation, plus deciding how cooking one
-  such entry interacts with CookSession (does eating it later re-deduct, or is
-  the deduction one-time at cook and the extra days purely a calendar display?).
-  ```
-
 - [ ] **Let the paste-import review screen set a description**
   ```
   The review step after pasting a recipe has no description input. The word
