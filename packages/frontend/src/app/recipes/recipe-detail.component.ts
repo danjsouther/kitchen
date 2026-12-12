@@ -196,7 +196,7 @@ import type { Recipe, RecipeIngredient, RecipeType, CookReport } from "../core/m
             </ol>
             @if (r.notes) {
               <h3>Notes</h3>
-              <p class="muted">{{ r.notes }}</p>
+              <p class="muted notes">{{ r.notes }}</p>
             }
           </section>
         </div>
@@ -299,6 +299,11 @@ import type { Recipe, RecipeIngredient, RecipeType, CookReport } from "../core/m
     .steps li {
       margin-bottom: 0.75rem;
       line-height: 1.5;
+    }
+    /* Notes are plain text from a textarea; keep the line breaks as typed. */
+    .notes {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
   `,
 })
