@@ -4,6 +4,8 @@ Notable changes, newest first. Dates are the day the work landed.
 
 ## Unreleased
 
+## 0.7.0 (2026-12-12)
+
 ### Fixed — The smoke run works again (2026-12-12)
 
 `npm run smoke` had stopped partway through since the pantry endpoints began
