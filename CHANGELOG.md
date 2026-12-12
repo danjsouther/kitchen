@@ -4,6 +4,12 @@ Notable changes, newest first. Dates are the day the work landed.
 
 ## Unreleased
 
+### Fixed — The smoke run works again (2026-12-12)
+
+`npm run smoke` had stopped partway through since the pantry endpoints began
+returning pages: it still expected a bare list. It reads the page now, and once
+more walks the whole paste, plan, shop, cook and undo loop.
+
 ### Added — Markdown in recipe descriptions, steps and notes (2026-12-11)
 
 Bold, lists, links, headings, tables and `~~strikethrough~~` now display as

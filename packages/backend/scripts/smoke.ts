@@ -89,6 +89,11 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
   return payload as T;
 }
 
+/** Every row of a paged endpoint — a scratch household never fills one page. */
+async function every<T>(path: string): Promise<T[]> {
+  return (await api<{ items: T[] }>('GET', `${path}?limit=200`)).items;
+}
+
 // -- Shapes, only as far as this script reads them ---------------------------
 
 interface Ingredient {
@@ -392,7 +397,7 @@ async function walk(stamp: number): Promise<void> {
     unitId: gram.id,
   });
 
-  const balances = await api<Balance[]>('GET', '/pantry/balances');
+  const balances = await every<Balance>('/pantry/balances');
   const eggBalance = balances.find((b) => b.ingredientId === egg.id);
   equal('the egg balance totals what was stocked', eggBalance?.total, '6');
 
@@ -540,7 +545,7 @@ async function walk(stamp: number): Promise<void> {
   equal('and both were recorded as prices', received.priced.length, 2);
   equal('nothing was silently dropped', received.skipped.length, 0);
 
-  const lotsAfterReceive = await api<PantryLot[]>('GET', '/pantry');
+  const lotsAfterReceive = await every<PantryLot>('/pantry');
   const eggLot = lotsAfterReceive.find(
     (lot) => lot.ingredient.id === egg.id && lot.locationId === fridge.id,
   );
@@ -550,7 +555,7 @@ async function walk(stamp: number): Promise<void> {
   check('eggs went to the fridge override', eggLot !== undefined);
   check('carrots went to the default larder', carrotLot !== undefined);
 
-  const afterShopping = await api<Balance[]>('GET', '/pantry/balances');
+  const afterShopping = await every<Balance>('/pantry/balances');
   equal(
     'the eggs bought are added to the ones already there',
     afterShopping.find((b) => b.ingredientId === egg.id)?.total,
@@ -576,7 +581,7 @@ async function walk(stamp: number): Promise<void> {
   equal('and nothing was already gone', undone.lostLots.length, 0);
   equal('the list is open for editing again', undone.list.status, 'ACTIVE');
 
-  const afterUnreceive = await api<Balance[]>('GET', '/pantry/balances');
+  const afterUnreceive = await every<Balance>('/pantry/balances');
   equal(
     'eggs are back to the pre-receive balance',
     afterUnreceive.find((b) => b.ingredientId === egg.id)?.total,
@@ -602,7 +607,7 @@ async function walk(stamp: number): Promise<void> {
   // -- Cooking ---------------------------------------------------------------
 
   section('Cooking one meal moves the pantry, and undo puts it back');
-  const before = await api<Balance[]>('GET', '/pantry/balances');
+  const before = await every<Balance>('/pantry/balances');
 
   const report = await api<CookReport>('POST', `/planner/${meals[0].id}/cook`, {});
   equal('it cooked the planned serving count', report.servings, 4);
@@ -610,7 +615,7 @@ async function walk(stamp: number): Promise<void> {
   const eggDeduction = report.deducted.find((d) => d.ingredientId === egg.id);
   equal('6 eggs come out for a doubled recipe calling for 3', eggDeduction?.took, '6');
 
-  const afterCook = await api<Balance[]>('GET', '/pantry/balances');
+  const afterCook = await every<Balance>('/pantry/balances');
   equal(
     'the egg balance drops by exactly that',
     afterCook.find((b) => b.ingredientId === egg.id)?.total,
@@ -629,7 +634,7 @@ async function walk(stamp: number): Promise<void> {
 
   await api('DELETE', `/cook-sessions/${report.cookSessionId}`);
 
-  const afterUndo = await api<Balance[]>('GET', '/pantry/balances');
+  const afterUndo = await every<Balance>('/pantry/balances');
   const summarise = (rows: Balance[]) =>
     rows
       .map((row) => `${row.ingredient.name}=${row.total ?? 'null'}${row.unit?.name ?? ''}`)
