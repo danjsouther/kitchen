@@ -4,6 +4,12 @@ Notable changes, newest first. Dates are the day the work landed.
 
 ## Unreleased
 
+### Fixed — Recipe notes keep their line breaks (2026-12-11)
+
+Notes written over several lines were saved intact but ran together into one
+paragraph on the recipe page. They now display with the line breaks and blank
+lines as typed, including on recipes saved before this change.
+
 ### Added — Filter recipes by meal type, tags, and visibility (2026-08-25)
 
 The recipe browsing page now has three filters above the search box: meal
