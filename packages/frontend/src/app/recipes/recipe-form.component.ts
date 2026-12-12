@@ -31,6 +31,7 @@ import { ApiService } from "../core/api.service";
 import { NotifyService } from "../core/notify.service";
 import { IngredientPickerComponent } from "../shared/ingredient-picker.component";
 import { amountWithUnit, withoutLeadingAmount } from "../shared/format";
+import { MARKDOWN_HINT } from "../shared/markdown-hint";
 import { RECIPE_TYPE_OPTIONS } from "../core/models";
 import type { Ingredient, RecipeType, RecipeWrite, Unit } from "../core/models";
 
@@ -147,6 +148,10 @@ function blankIngredient(): IngredientRow {
                 rows="2"
                 [formField]="recipeForm.description"
               ></textarea>
+              <mat-hint>{{ markdownHint }}</mat-hint>
+              @if (firstError(recipeForm.description()); as message) {
+                <mat-error>{{ message }}</mat-error>
+              }
             </mat-form-field>
 
             <div class="grid">
@@ -286,6 +291,7 @@ function blankIngredient(): IngredientRow {
         </button>
 
         <h2>Method</h2>
+        <p class="muted small">{{ markdownHint }}</p>
         @for (step of recipeForm.steps; track $index) {
           <div class="step">
             <span class="step-number">{{ $index + 1 }}</span>
@@ -340,6 +346,10 @@ function blankIngredient(): IngredientRow {
             <mat-form-field appearance="outline" class="full">
               <mat-label>Notes</mat-label>
               <textarea matInput rows="3" [formField]="recipeForm.notes"></textarea>
+              <mat-hint>{{ markdownHint }}</mat-hint>
+              @if (firstError(recipeForm.notes()); as message) {
+                <mat-error>{{ message }}</mat-error>
+              }
             </mat-form-field>
           </mat-card-content>
         </mat-card>
@@ -463,6 +473,7 @@ export class RecipeFormComponent {
   readonly loading = signal(false);
   readonly error = signal("");
   readonly recipeTypeOptions = RECIPE_TYPE_OPTIONS;
+  readonly markdownHint = MARKDOWN_HINT;
 
   /**
    * The owning household of the recipe being edited, `null` on `/recipes/new`.
@@ -505,6 +516,7 @@ export class RecipeFormComponent {
     required(path.title, { message: "A title is required." });
     maxLength(path.title, 200, { message: "That title is too long." });
     maxLength(path.description, 2000, { message: "That description is too long." });
+    maxLength(path.notes, 5000, { message: "Those notes are too long." });
 
     min(path.servings, 1, { message: "It has to serve at least one." });
     max(path.servings, 1000, { message: "That is more than the API will take." });

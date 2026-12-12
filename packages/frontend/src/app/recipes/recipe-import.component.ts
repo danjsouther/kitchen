@@ -28,6 +28,7 @@ import { MatTooltipModule } from "@angular/material/tooltip";
 import { ApiService } from "../core/api.service";
 import { NotifyService } from "../core/notify.service";
 import { IngredientPickerComponent } from "../shared/ingredient-picker.component";
+import { MARKDOWN_HINT } from "../shared/markdown-hint";
 import { RECIPE_TYPE_OPTIONS } from "../core/models";
 import type {
   Ingredient,
@@ -348,6 +349,7 @@ function blankLine(groupLabel: string): DraftLine {
         </button>
 
         <h2>Method</h2>
+        <p class="muted small">{{ markdownHint }}</p>
         @for (step of draftForm.steps; track draftModel().steps[$index].key) {
           <div class="step">
             <span class="step-number">{{ $index + 1 }}</span>
@@ -558,6 +560,7 @@ export class RecipeImportComponent {
    * form does not open already showing errors on fields nobody has touched.
    */
   readonly recipeTypeOptions = RECIPE_TYPE_OPTIONS;
+  readonly markdownHint = MARKDOWN_HINT;
 
   /**
    * The meal-type selection as of the last change, so `onMealTypesChange` can
