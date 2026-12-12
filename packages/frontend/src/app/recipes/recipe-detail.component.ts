@@ -17,6 +17,7 @@ import { SYSTEM_HOUSEHOLD_ID } from "@kitchen/shared-types";
 import { ApiService } from "../core/api.service";
 import { NotifyService } from "../core/notify.service";
 import { amountWithUnit, withoutLeadingAmount } from "../shared/format";
+import { MarkdownComponent } from "../shared/markdown.component";
 import { CookConfirmComponent } from "../plan/cook-confirm.component";
 import { recipeTypeLabel } from "../core/models";
 import type { Recipe, RecipeIngredient, RecipeType, CookReport } from "../core/models";
@@ -32,6 +33,7 @@ import type { Recipe, RecipeIngredient, RecipeType, CookReport } from "../core/m
     MatProgressBarModule,
     MatTooltipModule,
     CookConfirmComponent,
+    MarkdownComponent,
   ],
   template: `
     @if (loading()) {
@@ -49,7 +51,7 @@ import type { Recipe, RecipeIngredient, RecipeType, CookReport } from "../core/m
               }
             </h1>
             @if (r.description) {
-              <p class="muted">{{ r.description }}</p>
+              <app-markdown class="muted description" [text]="r.description" />
             }
           </div>
           <div class="row">
@@ -191,12 +193,12 @@ import type { Recipe, RecipeIngredient, RecipeType, CookReport } from "../core/m
             <h2>Method</h2>
             <ol class="steps">
               @for (step of r.steps; track step.id) {
-                <li>{{ step.text }}</li>
+                <li><app-markdown [text]="step.text" /></li>
               }
             </ol>
             @if (r.notes) {
               <h3>Notes</h3>
-              <p class="muted notes">{{ r.notes }}</p>
+              <app-markdown class="muted" [text]="r.notes" />
             }
           </section>
         </div>
@@ -298,12 +300,9 @@ import type { Recipe, RecipeIngredient, RecipeType, CookReport } from "../core/m
     }
     .steps li {
       margin-bottom: 0.75rem;
-      line-height: 1.5;
     }
-    /* Notes are plain text from a textarea; keep the line breaks as typed. */
-    .notes {
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
+    .description {
+      margin: 0.5rem 0;
     }
   `,
 })

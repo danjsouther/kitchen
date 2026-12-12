@@ -18,6 +18,7 @@ import { SYSTEM_HOUSEHOLD_ID } from "@kitchen/shared-types";
 
 import { ApiService } from "../core/api.service";
 import { NotifyService } from "../core/notify.service";
+import { MarkdownTextPipe } from "../shared/markdown.component";
 import { PagerComponent } from "../shared/pager.component";
 import { RecipeShoppingPickerComponent } from "../shopping/recipe-shopping-picker.component";
 import { RECIPE_TYPE_OPTIONS, recipeTypeLabel } from "../core/models";
@@ -42,6 +43,7 @@ const PAGE_LIMIT = 20;
     MatProgressBarModule,
     MatSelectModule,
     MatTooltipModule,
+    MarkdownTextPipe,
     PagerComponent,
     RecipeShoppingPickerComponent,
   ],
@@ -148,7 +150,7 @@ const PAGE_LIMIT = 20;
                 </button>
               </div>
               @if (recipe.description) {
-                <p class="muted desc">{{ recipe.description }}</p>
+                <p class="muted desc">{{ recipe.description | markdownText }}</p>
               }
               <div class="meta muted">
                 <span>Serves {{ recipe.servings }}</span>

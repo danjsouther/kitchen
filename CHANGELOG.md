@@ -4,6 +4,21 @@ Notable changes, newest first. Dates are the day the work landed.
 
 ## Unreleased
 
+### Added — Markdown in recipe descriptions, steps and notes (2026-12-11)
+
+Bold, lists, links, headings, tables and `~~strikethrough~~` now display as
+formatting on the recipe page, with single line breaks kept as typed. Recipe
+cards show the description's words without the formatting. What is stored is
+still exactly the text that was typed.
+
+Some markdown is deliberately not honoured. A single `~` is left alone, because
+recipes use it for "about" and for ranges. Images show only their alt text and
+HTML shows as text, because a shared recipe is read by every household.
+
+The recipe form now says when notes run past the 5,000 characters the server
+accepts, or a description past 2,000, instead of failing to save unexplained.
+The frontend also has its first unit tests, run by `npm test`.
+
 ### Fixed — Recipe notes keep their line breaks (2026-12-11)
 
 Notes written over several lines were saved intact but ran together into one
