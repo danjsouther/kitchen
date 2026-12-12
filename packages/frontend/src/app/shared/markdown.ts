@@ -24,6 +24,9 @@ const marked = new Marked({
     del: (src) => (src.startsWith("~~") ? false : undefined),
     // Indented text is somebody lining things up, not a code sample.
     code: () => undefined,
+    // "[note]: use cold butter" is a link definition, which renders as nothing
+    // at all. Losing a cook's words is worse than not having reference links.
+    def: () => undefined,
   },
   renderer: {
     // Shown as typed rather than interpreted.

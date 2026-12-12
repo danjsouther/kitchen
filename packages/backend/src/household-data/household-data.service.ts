@@ -1,10 +1,11 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { SYSTEM_HOUSEHOLD_ID, slugify, type RecipeType } from '@kitchen/shared-types';
+import { SYSTEM_HOUSEHOLD_ID, slugify } from '@kitchen/shared-types';
 
 import { requireHouseholdId } from '../common/household-context';
 import { TENANT_PRISMA, type TenantPrisma } from '../prisma/prisma.service';
 import { EXPORT_FORMAT, SCHEMA_VERSION } from './household-data.constants';
 import { computeRecipeHash } from '../recipes/recipe-hash';
+import { readExportedRecipeType } from './legacy-recipe-type';
 import {
   isLocalRef,
   type CategoryNaturalRef,
@@ -594,13 +595,14 @@ export class HouseholdDataService {
             groupLabel: line.groupLabel,
             optional: line.optional,
           }));
+          const recipeType = readExportedRecipeType(recipe.recipeType);
           const hash = computeRecipeHash({
             title: recipe.title,
             description: recipe.description,
             servings: recipe.servings,
             prepMinutes: recipe.prepMinutes,
             cookMinutes: recipe.cookMinutes,
-            recipeType: recipe.recipeType,
+            recipeType,
             sourceUrl: recipe.sourceUrl,
             sourceNote: recipe.sourceNote,
             notes: recipe.notes,
@@ -615,7 +617,7 @@ export class HouseholdDataService {
               servings: recipe.servings,
               prepMinutes: recipe.prepMinutes,
               cookMinutes: recipe.cookMinutes,
-              recipeType: recipe.recipeType,
+              recipeType,
               sourceUrl: recipe.sourceUrl,
               sourceNote: recipe.sourceNote,
               imagePath: recipe.imagePath,
@@ -889,7 +891,8 @@ type ExportedRecipeInput = {
   servings: number;
   prepMinutes: number | null;
   cookMinutes: number | null;
-  recipeType: RecipeType[];
+  /** Shape depends on the release that wrote the file — see `readExportedRecipeType`. */
+  recipeType?: unknown;
   sourceUrl: string | null;
   sourceNote: string | null;
   imagePath: string | null;

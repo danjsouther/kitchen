@@ -3,8 +3,8 @@
  *
  * This is the last of the four applications of the conversion engine, and the
  * one with the most steps: gather what the plan demands, fold repeated
- * ingredients together, subtract what is already in the pantry and what is
- * already an open item on another shopping list, add anything below its par
+ * ingredients together, subtract what is already in the pantry and what an open
+ * shopping list already holds for the same meals, add anything below its par
  * level, then sort the result into store-walk order.
  *
  * Demand does not have to come from the meal plan — a caller can instead pass
@@ -52,6 +52,19 @@ export interface PantryOnHand {
   unit: UnitDef;
 }
 
+/** An amount on open lists, or null when it is there but could not be totalled. */
+export type OnLists = PantryOnHand | null;
+
+/** What open shopping lists contribute. Built by `readOpenLists`. */
+export interface OpenLists {
+  /** Already being bought for the same meals as this demand. */
+  forDemand: ReadonlyMap<number, OnLists>;
+  /** Everything open, whoever it is for — a par only asks whether some is coming. */
+  forPars: ReadonlyMap<number, OnLists>;
+  /** Ingredients whose pantry stock another recipe on an open list is already using. */
+  pantrySpokenFor: ReadonlySet<number>;
+}
+
 /** Everything known about an ingredient that shapes its line on the list. */
 export interface IngredientInfo {
   name: string;
@@ -80,9 +93,8 @@ export interface ProposedItem {
   /** What the pantry already holds, in `unit`. Null when it could not be counted. */
   onHand: string | null;
   /**
-   * What is already an open item on one of the household's other ACTIVE
-   * shopping lists, in `unit`. Null when it could not be counted. Absent the
-   * caller's `openListQuantities` map entirely, this is always `"0"`.
+   * What was subtracted because an open list already holds it for the same
+   * meals, in `unit`. Null when there was some but it could not be counted.
    */
   alreadyOnLists: string | null;
   /** True when this line could not be folded in with the rest of its ingredient. */
@@ -99,12 +111,7 @@ export interface GenerationInput {
   demand: readonly DemandLine[];
   pars: readonly ParLine[];
   balances: ReadonlyMap<number, PantryOnHand>;
-  /**
-   * Quantity already open on the household's ACTIVE shopping lists, keyed by
-   * ingredient. When adding to an existing list, this deliberately includes
-   * that list's own items — see `ShoppingService.openListBalances`.
-   */
-  openListQuantities?: ReadonlyMap<number, PantryOnHand>;
+  openLists?: OpenLists;
   ingredients: ReadonlyMap<number, IngredientInfo>;
   /** Per-store aisle order, overriding the ingredient category's own. */
   aisleOrder?: ReadonlyMap<number, number>;
@@ -152,12 +159,14 @@ export function generateProposal(input: GenerationInput): ProposedItem[] {
     const onHand = onHandIn(group.unit, input.balances.get(group.ingredientId), info);
     const onLists = onHandIn(
       group.unit,
-      input.openListQuantities?.get(group.ingredientId),
+      input.openLists?.forDemand.get(group.ingredientId),
       info,
     );
-    const covered = (onHand.known ? onHand.amount : new Decimal(0)).add(
-      onLists.known ? onLists.amount : new Decimal(0),
-    );
+    const fromPantry =
+      onHand.known && !input.openLists?.pantrySpokenFor.has(group.ingredientId)
+        ? onHand.amount
+        : new Decimal(0);
+    const covered = fromPantry.add(onLists.known ? onLists.amount : new Decimal(0));
     const stillNeeded = group.quantity.minus(covered);
 
     if (stillNeeded.lte(0)) continue;
@@ -188,10 +197,10 @@ export function generateProposal(input: GenerationInput): ProposedItem[] {
       continue;
     }
 
-    const onLists = onHandIn(par.unit, input.openListQuantities?.get(par.ingredientId), info);
-    if (!onLists.known && input.openListQuantities?.has(par.ingredientId)) continue;
+    const onLists = onHandIn(par.unit, input.openLists?.forPars.get(par.ingredientId), info);
+    if (!onLists.known) continue;
 
-    const covered = onHand.amount.add(onLists.known ? onLists.amount : new Decimal(0));
+    const covered = onHand.amount.add(onLists.amount);
     const shortfall = new Decimal(par.minQuantity).minus(covered);
     if (shortfall.lte(0)) continue;
 
@@ -209,7 +218,7 @@ export function generateProposal(input: GenerationInput): ProposedItem[] {
         {
           source: ItemSource.PAR,
           onHand: onHand.amount.toString(),
-          alreadyOnLists: onLists.known ? onLists.amount.toString() : null,
+          alreadyOnLists: onLists.amount.toString(),
           quantity: shortfall,
           unconvertible: false,
           aisleOrder: input.aisleOrder,
@@ -304,13 +313,14 @@ function groupDemand(input: GenerationInput): DemandGroup[] {
   return [...groups.values(), ...strays];
 }
 
-/** The pantry balance expressed in `unit`, or a flag saying it could not be. */
+/** A balance expressed in `unit`, or a flag saying it could not be. */
 function onHandIn(
   unit: UnitDef,
-  balance: PantryOnHand | undefined,
+  balance: PantryOnHand | null | undefined,
   info: IngredientInfo | undefined,
 ): { known: boolean; amount: Decimal } {
-  if (!balance) return { known: true, amount: new Decimal(0) };
+  if (balance === undefined) return { known: true, amount: new Decimal(0) };
+  if (balance === null) return { known: false, amount: new Decimal(0) };
 
   const converted = convert(balance.total, balance.unit, unit, info?.physicals);
   return converted.ok

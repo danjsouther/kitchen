@@ -131,7 +131,7 @@ export interface RecipePick {
         @if (proposal(); as p) {
           @if (p.items.length === 0) {
             <p class="ok-text">
-              Nothing to buy — the pantry and your open lists already cover this.
+              Nothing to buy — the pantry already covers this.
             </p>
           } @else {
             <ul class="preview">
@@ -324,7 +324,13 @@ export class RecipeShoppingPickerComponent {
   preview(): void {
     this.busy.set(true);
     this.api
-      .generateList({ recipes: this.selections(), storeId: this.previewStoreId() })
+      .generateList({
+        recipes: this.selections(),
+        storeId: this.previewStoreId(),
+        // Adding to an existing list brings the recipes only, with no top-ups
+        // of whatever else is running low, so the preview must not offer any.
+        includePars: this.destination() === "new",
+      })
       .subscribe({
         next: (proposal) => {
           this.proposal.set(proposal);

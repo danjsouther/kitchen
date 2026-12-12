@@ -6,6 +6,7 @@ import {
   generateProposal,
   type DemandLine,
   type IngredientInfo,
+  type OpenLists,
 } from './shopping-generation';
 
 const GRAM: UnitDef = { id: 1, name: 'gram', kind: UnitKind.MASS, toBaseFactor: '1' };
@@ -165,11 +166,43 @@ describe('generateProposal — demand', () => {
 });
 
 describe('generateProposal — open list quantities', () => {
+  const openLists = (overrides: Partial<OpenLists>): OpenLists => ({
+    forDemand: new Map(),
+    forPars: new Map(),
+    pantrySpokenFor: new Set(),
+    ...overrides,
+  });
+
+  it('leaves the pantry alone when another recipe on a list already claimed it', () => {
+    const items = generate({
+      demand: [demand()],
+      balances: new Map([[FLOUR, { total: new Decimal('100'), unit: GRAM }]]),
+      openLists: openLists({ pantrySpokenFor: new Set([FLOUR]) }),
+    });
+    expect(items[0]).toMatchObject({ quantity: '500', onHand: '100' });
+  });
+
+  it('flags an amount on a list that could not be totalled, rather than calling it 0', () => {
+    const items = generate({
+      demand: [demand()],
+      openLists: openLists({ forDemand: new Map([[FLOUR, null]]) }),
+    });
+    expect(items[0]).toMatchObject({ quantity: '500', alreadyOnLists: null });
+  });
+
+  it('stays quiet about a par when what is on a list could not be totalled', () => {
+    const items = generate({
+      pars: [{ ingredientId: EGG, minQuantity: '12', unit: EACH }],
+      openLists: openLists({ forPars: new Map([[EGG, null]]) }),
+    });
+    expect(items).toEqual([]);
+  });
+
   it('subtracts what is already open on another list, alongside the pantry', () => {
     const items = generate({
       demand: [demand()],
       balances: new Map([[FLOUR, { total: new Decimal('100'), unit: GRAM }]]),
-      openListQuantities: new Map([[FLOUR, { total: new Decimal('300'), unit: GRAM }]]),
+      openLists: openLists({ forDemand: new Map([[FLOUR, { total: new Decimal('300'), unit: GRAM }]]) }),
     });
     expect(items[0]).toMatchObject({ quantity: '100', onHand: '100', alreadyOnLists: '300' });
   });
@@ -177,7 +210,7 @@ describe('generateProposal — open list quantities', () => {
   it('drops the item entirely when other open lists already cover it', () => {
     const items = generate({
       demand: [demand()],
-      openListQuantities: new Map([[FLOUR, { total: new Decimal('500'), unit: GRAM }]]),
+      openLists: openLists({ forDemand: new Map([[FLOUR, { total: new Decimal('500'), unit: GRAM }]]) }),
     });
     expect(items).toEqual([]);
   });
@@ -185,7 +218,7 @@ describe('generateProposal — open list quantities', () => {
   it('does not subtract an open-list quantity it cannot convert, and flags the gap', () => {
     const items = generate({
       demand: [demand({ ingredientId: THYME, ingredientName: 'thyme', quantity: '20' })],
-      openListQuantities: new Map([[THYME, { total: new Decimal('3'), unit: CUP }]]),
+      openLists: openLists({ forDemand: new Map([[THYME, { total: new Decimal('3'), unit: CUP }]]) }),
     });
     expect(items[0]).toMatchObject({ quantity: '20', onHand: '0', alreadyOnLists: null });
   });
@@ -198,7 +231,7 @@ describe('generateProposal — open list quantities', () => {
   it('does not add a par for something already open on another list', () => {
     const items = generate({
       pars: [{ ingredientId: EGG, minQuantity: '12', unit: EACH }],
-      openListQuantities: new Map([[EGG, { total: new Decimal('12'), unit: EACH }]]),
+      openLists: openLists({ forPars: new Map([[EGG, { total: new Decimal('12'), unit: EACH }]]) }),
     });
     expect(items).toEqual([]);
   });

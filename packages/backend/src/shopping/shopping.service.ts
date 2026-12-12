@@ -17,16 +17,17 @@ import {
 
 import { toUnitDef } from '../catalog/units.service';
 import { parseDate } from '../planner/planner.service';
-import { balanceFor, type BalanceLot } from '../pantry/pantry-balance';
 import { ProductsService } from '../products/products.service';
 import { SuggestionsService } from '../suggestions/suggestions.service';
 import { paged, resolveLimit } from '../common/pagination';
 import { TENANT_PRISMA, type TenantPrisma } from '../prisma/prisma.service';
 import { StoresService } from './stores.service';
+import { readOpenLists, type OpenListRow } from './open-lists';
 import {
   generateProposal,
   type DemandLine,
   type IngredientInfo,
+  type OpenLists,
   type PantryOnHand,
   type ProposedItem,
 } from './shopping-generation';
@@ -195,28 +196,60 @@ export class ShoppingService {
       includePars: false,
     });
 
+    // Ticked lines are left alone: one already in the trolley that quietly grew
+    // would look bought when the extra is not.
     const existing = await this.db.shoppingListItem.findMany({
-      where: { listId },
-      select: { id: true, ingredientId: true, unitId: true, quantity: true },
+      where: { listId, checkedOn: null },
+      select: {
+        id: true,
+        ingredientId: true,
+        unitId: true,
+        quantity: true,
+        estimatedPrice: true,
+        unconvertible: true,
+      },
     });
-    const existingByKey = new Map(
+    // Lines that would not convert stay apart from those that did, even where the
+    // unit happens to match.
+    const keyOf = (ingredientId: number, unitId: number, unconvertible: boolean) =>
+      `${ingredientId}:${unitId}:${unconvertible}`;
+    const mergeable = new Map(
       existing
         .filter((item) => item.ingredientId !== null && item.unitId !== null)
-        .map((item) => [`${item.ingredientId}:${item.unitId}`, item]),
+        .map((item) => [
+          keyOf(item.ingredientId!, item.unitId!, item.unconvertible),
+          {
+            id: item.id,
+            quantity: new Decimal(item.quantity?.toString() ?? '0'),
+            estimatedPrice: item.estimatedPrice?.toString() ?? null,
+          },
+        ]),
     );
 
     await this.db.$transaction(async (tx) => {
       for (const item of proposed) {
-        const key = `${item.ingredientId}:${item.unit.id}`;
-        const match = existingByKey.get(key);
+        const match = mergeable.get(
+          keyOf(item.ingredientId, item.unit.id, item.unconvertible),
+        );
 
         if (match) {
+          // Kept current, as one proposal can hold two lines for the same key.
+          match.quantity = match.quantity.add(item.quantity);
+          // Half an estimate would read as a whole one, so a gap stays a gap.
+          match.estimatedPrice =
+            match.estimatedPrice !== null && item.estimatedPrice !== null
+              ? new Decimal(match.estimatedPrice).add(item.estimatedPrice).toString()
+              : null;
+
           await tx.shoppingListItem.update({
             where: { id: match.id },
             data: {
-              quantity: new Decimal(match.quantity?.toString() ?? '0')
-                .add(item.quantity)
-                .toString(),
+              quantity: match.quantity.toString(),
+              estimatedPrice: match.estimatedPrice,
+              // No longer only that meal's, so regenerating the plan must not
+              // count the whole amount as already bought for it.
+              sourcePlannedMealId: null,
+              source: ItemSource.RECIPE,
             } as never,
           });
         } else {
@@ -370,9 +403,11 @@ export class ShoppingService {
   ): Promise<ProposedItem[]> {
     const pars = dto.includePars === false ? [] : await this.parLines();
 
-    const [balances, openListQuantities, ingredients, aisleOrder] = await Promise.all([
+    const plannedMealIds = new Set(demand.flatMap((line) => line.plannedMealId ?? []));
+
+    const [balances, openLists, ingredients, aisleOrder] = await Promise.all([
       this.balancesForGenerator(),
-      this.openListBalances(),
+      this.openLists(plannedMealIds),
       this.ingredientInfo(
         [...new Set([...demand.map((d) => d.ingredientId), ...pars.map((p) => p.ingredientId)])],
         dto.storeId ?? null,
@@ -380,7 +415,7 @@ export class ShoppingService {
       this.stores.aisleOrder(dto.storeId),
     ]);
 
-    return generateProposal({ demand, pars, balances, openListQuantities, ingredients, aisleOrder });
+    return generateProposal({ demand, pars, balances, openLists, ingredients, aisleOrder });
   }
 
   async addItem(listId: number, dto: AddListItemDto) {
@@ -897,22 +932,15 @@ export class ShoppingService {
   }
 
   /**
-   * What's already an open item on the household's ACTIVE shopping lists,
-   * folded per ingredient the same way pantry lots are.
+   * The household's ACTIVE lists, read for what they mean to new demand.
    *
    * `ShoppingListItem` has no `householdId` of its own — it is reached only
    * through its tenant-scoped parent `ShoppingList`, so this goes through
-   * `shoppingList.findMany` and flattens in memory rather than querying items
-   * directly. Every item on an ACTIVE list is guaranteed unreceived: `receive`
-   * unconditionally flips the whole list to COMPLETED the moment anything on
-   * it is put away, so there's no `checkedOn` filter to apply here — a
-   * checked-but-not-yet-received line is still "spoken for."
-   *
-   * Deliberately includes the destination list's own items when called while
-   * adding to an existing list — see `addRecipesToList`, which relies on that
-   * to avoid double-counting what's already on that same list.
+   * `shoppingList.findMany` rather than querying items directly. Every item on
+   * an ACTIVE list is unreceived: `receive` flips the whole list to COMPLETED
+   * the moment anything on it is put away. So ticked lines count too.
    */
-  private async openListBalances(): Promise<Map<number, PantryOnHand>> {
+  private async openLists(plannedMealIds: ReadonlySet<number>): Promise<OpenLists> {
     const lists = await this.db.shoppingList.findMany({
       where: { status: ListStatus.ACTIVE },
       select: {
@@ -923,75 +951,38 @@ export class ShoppingService {
             ingredientId: true,
             quantity: true,
             unit: true,
-            ingredient: { select: { gramsPerMl: true, gramsPerPiece: true, defaultUnitId: true } },
+            source: true,
+            sourcePlannedMealId: true,
+            unconvertible: true,
+            ingredient: { select: { gramsPerMl: true, gramsPerPiece: true } },
           },
         },
       },
     });
 
-    // The `where` above already excludes these at the database level; this
-    // narrows the (still-nullable) generated types to match, the same way
-    // `receive()` narrows a checked item before treating it as stockable.
-    const rows = lists
-      .flatMap((list) => list.items)
-      .filter(
-        (
-          item,
-        ): item is typeof item & {
-          ingredientId: number;
-          quantity: NonNullable<(typeof item)['quantity']>;
-          unit: NonNullable<(typeof item)['unit']>;
-          ingredient: NonNullable<(typeof item)['ingredient']>;
-        } =>
-          item.ingredientId !== null &&
-          item.quantity !== null &&
-          item.unit !== null &&
-          item.ingredient !== null,
-      );
-    if (rows.length === 0) return new Map();
+    const rows = lists.map((list) =>
+      list.items.flatMap((item): OpenListRow[] => {
+        // Excluded by the query already; this narrows the nullable types.
+        if (!item.ingredientId || !item.quantity || !item.unit || !item.ingredient) return [];
+        return [
+          {
+            id: item.id,
+            ingredientId: item.ingredientId,
+            quantity: item.quantity.toString(),
+            unit: toUnitDef(item.unit),
+            physicals: {
+              gramsPerMl: item.ingredient.gramsPerMl?.toString() ?? null,
+              gramsPerPiece: item.ingredient.gramsPerPiece?.toString() ?? null,
+            },
+            source: item.source as ItemSource,
+            sourcePlannedMealId: item.sourcePlannedMealId,
+            unconvertible: item.unconvertible,
+          },
+        ];
+      }),
+    );
 
-    const grouped = new Map<number, typeof rows>();
-    for (const row of rows) {
-      const list = grouped.get(row.ingredientId);
-      if (list) list.push(row);
-      else grouped.set(row.ingredientId, [row]);
-    }
-
-    const defaultUnitIds = [...grouped.values()].map((group) => group[0].ingredient.defaultUnitId);
-    const defaultUnits = await this.resolveUnits(defaultUnitIds);
-
-    const balances = new Map<number, PantryOnHand>();
-    for (const [ingredientId, group] of grouped) {
-      const ingredient = group[0].ingredient;
-      const physicals = {
-        gramsPerMl: ingredient.gramsPerMl?.toString() ?? null,
-        gramsPerPiece: ingredient.gramsPerPiece?.toString() ?? null,
-      };
-      const lots: BalanceLot[] = group.map((row) => ({
-        id: row.id,
-        quantity: row.quantity.toString(),
-        unit: toUnitDef(row.unit),
-      }));
-      const preferred = ingredient.defaultUnitId
-        ? (defaultUnits.get(ingredient.defaultUnitId) ?? null)
-        : null;
-
-      const balance = balanceFor(lots, physicals, preferred);
-      if (balance.total === null || balance.unit === null) continue;
-      if (balance.total.lte(0)) continue;
-
-      balances.set(ingredientId, { total: new Decimal(balance.total), unit: balance.unit });
-    }
-
-    return balances;
-  }
-
-  private async resolveUnits(ids: ReadonlyArray<number | null>): Promise<Map<number, UnitDef>> {
-    const wanted = [...new Set(ids.filter((id): id is number => id !== null))];
-    if (wanted.length === 0) return new Map();
-
-    const units = await this.db.unit.findMany({ where: { id: { in: wanted } } });
-    return new Map(units.map((unit) => [unit.id, toUnitDef(unit)]));
+    return readOpenLists(rows, plannedMealIds);
   }
 
   private async parLines() {
