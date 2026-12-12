@@ -466,7 +466,7 @@ npm run smoke      # in another
 scratch household and drives the real loop: paste a recipe and confirm the draft,
 scale it, stock the pantry, plan three dinners at double the servings, generate a
 list against a store with its own aisle order, tick items off with prices, receive
-them, cook a meal, and undo it. 51 checks, then it deletes the household it made.
+them, cook a meal, and undo it. 59 checks, then it deletes the household it made.
 
 **Over HTTP, deliberately.** Calling the services directly would re-test what the
 unit suites already cover and skip every seam that has actually broken here — DTO
@@ -667,7 +667,7 @@ Under construction. Built so far:
 - [x] Clearing a physical value — a density or item weight can be taken away again, not
       only set
 - [x] End-to-end smoke run — `npm run smoke` walks paste → plan → shop → cook → undo
-      against the running API, 51 checks
+      against the running API, 59 checks
 - [x] [`docs/ERD.md`](docs/ERD.md) — the tables, the relationships, and which nullable columns are
       nullable on purpose
 - [x] Open Food Facts products — offline monthly mirror, barcode scan on pantry intake,
