@@ -780,7 +780,7 @@ export class RecipesService {
  * Deduplicated so re-saving a form that round-tripped the same picks twice
  * does not grow the array on every edit.
  */
-function normalizeRecipeTypes(types: readonly RecipeType[] | undefined): RecipeType[] {
+export function normalizeRecipeTypes(types: readonly RecipeType[] | undefined): RecipeType[] {
   const unique = [...new Set(types ?? [])];
   return unique.length > 0 ? unique : [RecipeType.ANY];
 }
@@ -813,7 +813,9 @@ export function buildRecipeWhere(query: RecipeQueryDto): Record<string, unknown>
   }
 
   if (query.recipeTypes?.length) {
-    filters.push({ recipeType: { hasSome: query.recipeTypes } });
+    // ANY means the recipe fits every meal, so it fits whichever was asked for.
+    const types = [...new Set([...query.recipeTypes, RecipeType.ANY])];
+    filters.push({ recipeType: { hasSome: types } });
   }
 
   if (query.ingredientId) {

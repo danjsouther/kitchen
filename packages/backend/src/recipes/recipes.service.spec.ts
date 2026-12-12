@@ -128,14 +128,14 @@ describe('buildRecipeWhere', () => {
 
   it('filters by meal type', () => {
     const where = buildRecipeWhere({ recipeTypes: ['DINNER'] }) as { AND: unknown[] };
-    expect(where.AND[1]).toEqual({ recipeType: { hasSome: ['DINNER'] } });
+    expect(where.AND[1]).toEqual({ recipeType: { hasSome: ['DINNER', 'ANY'] } });
   });
 
   it('matches any of several meal types', () => {
     const where = buildRecipeWhere({ recipeTypes: ['BREAKFAST', 'LUNCH'] }) as {
       AND: unknown[];
     };
-    expect(where.AND[1]).toEqual({ recipeType: { hasSome: ['BREAKFAST', 'LUNCH'] } });
+    expect(where.AND[1]).toEqual({ recipeType: { hasSome: ['BREAKFAST', 'LUNCH', 'ANY'] } });
   });
 
   it('filters by a catalog ingredient', () => {

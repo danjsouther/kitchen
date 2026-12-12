@@ -33,6 +33,7 @@ describe("renderMarkdown", () => {
       "[site](https://a.example/?a=1&b=2)",
       '<p><a href="https://a.example/?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">site</a></p>',
     ],
+    ["keeps a line shaped like a link definition", "[note]: use-cold-butter", "<p>[note]: use-cold-butter</p>"],
     ["returns nothing for nothing", "", ""],
   ];
 
@@ -66,6 +67,7 @@ describe("markdownToText", () => {
     ["joins table cells", "| a | b |\n|---|---|\n| c | d |", "a b c d"],
     ["leaves special characters as typed", "Mac & cheese <3", "Mac & cheese <3"],
     ["reduces an image to its alt text", "![pie](https://t.example/p.gif)", "pie"],
+    ["keeps a line shaped like a link definition", "[note]: use-cold-butter", "[note]: use-cold-butter"],
   ];
 
   for (const [name, source, text] of cases) {

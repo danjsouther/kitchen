@@ -37,7 +37,7 @@ lines as typed, including on recipes saved before this change.
 
 The recipe browsing page now has three filters above the search box: meal
 type and tags are both multi-select, matching recipes with any of the
-selected values, and a visibility filter narrows to the shared catalog or
+selected values (a recipe marked "any" meal matches them all), and a visibility filter narrows to the shared catalog or
 the household's own recipes. A new `GET /recipes/tags` endpoint feeds the
 tag picker from the household's own tag catalog.
 
@@ -46,7 +46,8 @@ tag picker from the household's own tag catalog.
 Recipe type is no longer a single choice: the meal picker on the recipe
 form and the paste-and-review screen is multi-select, so a recipe can be
 tagged both breakfast and brunch instead of picking one. Existing recipes
-keep their previous tag as a one-element list. On the list and detail
+keep their previous tag as a one-element list, and household exports written by
+earlier versions still restore. On the list and detail
 pages, the meal-type badge now renders visually distinct from ordinary
 tags and appears once per selected meal, ahead of the tag chips.
 
@@ -58,11 +59,13 @@ selected recipe; the resulting demand can be previewed and either saved as a
 new list or merged onto an already-open one. Merging increments an existing
 line rather than duplicating it when the ingredient and unit already match.
 
-The proposal engine shared by both entry points (`generateProposal`) now also
-subtracts what's already an open item on the household's other active lists,
-the same "safe over-buy on an uncountable balance" way it already treats
-pantry stock — so splitting a week's shopping across two store-specific lists
-no longer double-counts an ingredient that lands on both.
+Generating a list for the same planned meals twice no longer buys everything
+twice: what an open list already holds for those meals is subtracted, so a
+week's shopping can be split across two stores. Anything on a list for some
+other recipe or meal is left out of that sum, since it is already spoken for,
+and so is pantry stock another recipe on an open list is using. Adding a
+recipe never changes a line that has already been ticked off; the extra goes on
+a line of its own.
 
 ## 0.6.0 (2026-08-24)
 

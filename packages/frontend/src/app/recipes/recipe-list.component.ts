@@ -14,6 +14,7 @@ import { MatInputModule } from "@angular/material/input";
 import { MatProgressBarModule } from "@angular/material/progress-bar";
 import { MatSelectModule } from "@angular/material/select";
 import { MatTooltipModule } from "@angular/material/tooltip";
+import type { Subscription } from "rxjs";
 import { SYSTEM_HOUSEHOLD_ID } from "@kitchen/shared-types";
 
 import { ApiService } from "../core/api.service";
@@ -130,7 +131,7 @@ const PAGE_LIMIT = 20;
                   [checked]="selected().has(recipe.id)"
                   (change)="toggle(recipe, $event.checked)"
                   (click)="$event.stopPropagation()"
-                  [attr.aria-label]="'Select ' + recipe.title"
+                  [aria-label]="'Select ' + recipe.title"
                 />
                 <h2 class="grow">
                   {{ recipe.title }}
@@ -327,6 +328,7 @@ export class RecipeListComponent {
   readonly selectedTags = signal<string[]>([]);
   readonly availableTags = signal<Tag[]>([]);
   readonly offset = signal(0);
+  private request?: Subscription;
   private searchTimer?: ReturnType<typeof setTimeout>;
 
   /**
@@ -432,8 +434,11 @@ export class RecipeListComponent {
   }
 
   private load(q = "", offset = 0): void {
+    // Only the latest request may land: filters fire one each, and an earlier
+    // answer arriving late would replace the results for the current choice.
+    this.request?.unsubscribe();
     this.loading.set(true);
-    this.api
+    this.request = this.api
       .recipes({
         q,
         limit: this.limit,
