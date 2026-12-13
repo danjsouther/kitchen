@@ -4,6 +4,11 @@ Notable changes, newest first. Dates are the day the work landed.
 
 ## Unreleased
 
+### Changed — Text boxes grow to fit their text (2026-12-13)
+
+Multi-line boxes, such as recipe steps, descriptions, notes and the paste box,
+now expand to show everything in them instead of having to be dragged open.
+
 ## 0.7.0 (2026-12-12)
 
 ### Added — Reorder a recipe's ingredients and steps (2026-12-12)
