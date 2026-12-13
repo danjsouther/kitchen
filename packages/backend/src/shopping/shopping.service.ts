@@ -22,18 +22,22 @@ import { SuggestionsService } from '../suggestions/suggestions.service';
 import { paged, resolveLimit } from '../common/pagination';
 import { TENANT_PRISMA, type TenantPrisma } from '../prisma/prisma.service';
 import { StoresService } from './stores.service';
+import { readOpenLists, type OpenListRow } from './open-lists';
 import {
   generateProposal,
   type DemandLine,
   type IngredientInfo,
+  type OpenLists,
   type PantryOnHand,
   type ProposedItem,
 } from './shopping-generation';
 import type {
   AddListItemDto,
+  AddRecipesToListDto,
   CreateListDto,
   GenerateListDto,
   ReceiveDto,
+  RecipeServingsDto,
   ShoppingListQueryDto,
   UpdateListItemDto,
 } from './dto/shopping.dto';
@@ -112,25 +116,177 @@ export class ShoppingService {
   /**
    * Builds a proposal without saving anything.
    *
-   * A generated list is a guess about a week that has not happened yet, so it is
-   * shown for review first. `create` runs the same generation and persists the
-   * result.
+   * A generated list is a guess about a week that has not happened yet (or
+   * about recipes not yet cooked), so it is shown for review first. `create`
+   * runs the same generation and persists the result.
+   *
+   * Demand comes from either a date range against the meal plan or a chosen
+   * set of recipes — the DTO enforces that at most one is meaningfully
+   * present, but "neither" still needs a request-time check.
    */
   async generate(dto: GenerateListDto): Promise<{
-    from: string;
-    to: string;
+    from: string | null;
+    to: string | null;
     storeId: number | null;
     items: ProposedItem[];
-    mealCount: number;
+    mealCount?: number;
+    recipeCount?: number;
   }> {
-    const from = parseDate(dto.from, 'from');
-    const to = parseDate(dto.to, 'to');
-    if (to < from) throw new BadRequestException('`to` is before `from`.');
-
     if (dto.storeId) await this.stores.findOne(dto.storeId);
 
+    if (dto.recipes?.length) {
+      if (dto.from || dto.to) {
+        throw new BadRequestException('Provide either a date range or recipes, not both.');
+      }
+      const { demand, recipeCount } = await this.demandFromRecipes(dto.recipes);
+      const items = await this.finishGenerate(demand, dto);
+      return { from: null, to: null, storeId: dto.storeId ?? null, recipeCount, items };
+    }
+
+    if (!dto.from || !dto.to) {
+      throw new BadRequestException('Provide a date range or a list of recipes.');
+    }
+    const { demand, mealCount } = await this.demandFromPlan(dto.from, dto.to);
+    const items = await this.finishGenerate(demand, dto);
+    return { from: dto.from, to: dto.to, storeId: dto.storeId ?? null, mealCount, items };
+  }
+
+  /** Generates and saves, so the review screen can accept a proposal in one call. */
+  async create(dto: CreateListDto) {
+    const proposal = await this.generate(dto);
+
+    const name =
+      dto.name?.trim() ||
+      (dto.recipes?.length
+        ? `Shopping — ${proposal.recipeCount} recipe${proposal.recipeCount === 1 ? '' : 's'}`
+        : `Shopping ${proposal.from} to ${proposal.to}`);
+
+    const list = await this.db.shoppingList.create({
+      data: {
+        name,
+        storeId: dto.storeId ?? null,
+        items: {
+          create: proposal.items.map((item) => ({
+            ingredientId: item.ingredientId,
+            quantity: item.quantity,
+            unitId: item.unit.id,
+            source: item.source,
+            sourcePlannedMealId: item.forRecipes[0]?.plannedMealId ?? null,
+            brand: item.brand,
+            estimatedPrice: item.estimatedPrice,
+            unconvertible: item.unconvertible,
+          })),
+        },
+      } as never,
+      include: LIST_INCLUDE,
+    });
+
+    return withTotals(list);
+  }
+
+  /** Adds a chosen set of recipes' ingredients onto an already-open list. */
+  async addRecipesToList(listId: number, dto: AddRecipesToListDto) {
+    const list = await this.requireOpenList(listId);
+    const { demand } = await this.demandFromRecipes(dto.recipes);
+
+    // No pars here — adding recipes to an existing list is recipes-only, not
+    // also a top-up of everything below par.
+    const proposed = await this.finishGenerate(demand, {
+      storeId: list.storeId ?? undefined,
+      includePars: false,
+    });
+
+    // Ticked lines are left alone: one already in the trolley that quietly grew
+    // would look bought when the extra is not.
+    const existing = await this.db.shoppingListItem.findMany({
+      where: { listId, checkedOn: null },
+      select: {
+        id: true,
+        ingredientId: true,
+        unitId: true,
+        quantity: true,
+        estimatedPrice: true,
+        unconvertible: true,
+      },
+    });
+    // Lines that would not convert stay apart from those that did, even where the
+    // unit happens to match.
+    const keyOf = (ingredientId: number, unitId: number, unconvertible: boolean) =>
+      `${ingredientId}:${unitId}:${unconvertible}`;
+    const mergeable = new Map(
+      existing
+        .filter((item) => item.ingredientId !== null && item.unitId !== null)
+        .map((item) => [
+          keyOf(item.ingredientId!, item.unitId!, item.unconvertible),
+          {
+            id: item.id,
+            quantity: new Decimal(item.quantity?.toString() ?? '0'),
+            estimatedPrice: item.estimatedPrice?.toString() ?? null,
+          },
+        ]),
+    );
+
+    await this.db.$transaction(async (tx) => {
+      for (const item of proposed) {
+        const match = mergeable.get(
+          keyOf(item.ingredientId, item.unit.id, item.unconvertible),
+        );
+
+        if (match) {
+          // Kept current, as one proposal can hold two lines for the same key.
+          match.quantity = match.quantity.add(item.quantity);
+          // Half an estimate would read as a whole one, so a gap stays a gap.
+          match.estimatedPrice =
+            match.estimatedPrice !== null && item.estimatedPrice !== null
+              ? new Decimal(match.estimatedPrice).add(item.estimatedPrice).toString()
+              : null;
+
+          await tx.shoppingListItem.update({
+            where: { id: match.id },
+            data: {
+              quantity: match.quantity.toString(),
+              estimatedPrice: match.estimatedPrice,
+              // No longer only that meal's, so regenerating the plan must not
+              // count the whole amount as already bought for it.
+              sourcePlannedMealId: null,
+              source: ItemSource.RECIPE,
+            } as never,
+          });
+        } else {
+          await tx.shoppingListItem.create({
+            data: {
+              listId,
+              ingredientId: item.ingredientId,
+              quantity: item.quantity,
+              unitId: item.unit.id,
+              source: item.source,
+              brand: item.brand,
+              estimatedPrice: item.estimatedPrice,
+              unconvertible: item.unconvertible,
+            } as never,
+          });
+        }
+      }
+    });
+
+    return this.findOne(listId);
+  }
+
+  /** Today's date range against `PlannedMeal`, unchanged from before this method was split out. */
+  private async demandFromPlan(
+    from: string,
+    to: string,
+  ): Promise<{ demand: DemandLine[]; mealCount: number }> {
+    const fromDate = parseDate(from, 'from');
+    const toDate = parseDate(to, 'to');
+    if (toDate < fromDate) throw new BadRequestException('`to` is before `from`.');
+
     const meals = await this.db.plannedMeal.findMany({
-      where: { date: { gte: from, lte: to }, status: PlanStatus.PLANNED, recipeId: { not: null } },
+      where: {
+        date: { gte: fromDate, lte: toDate },
+        status: PlanStatus.PLANNED,
+        recipeId: { not: null },
+      },
       include: {
         recipe: {
           select: {
@@ -176,10 +332,82 @@ export class ShoppingService {
       }
     }
 
+    return { demand, mealCount: meals.length };
+  }
+
+  /**
+   * Demand built directly from chosen recipes, not the meal plan — the entry
+   * point for "add these recipes to a shopping list" without putting them on
+   * the calendar first.
+   */
+  private async demandFromRecipes(
+    selections: readonly RecipeServingsDto[],
+  ): Promise<{ demand: DemandLine[]; recipeCount: number }> {
+    const recipeIds = [...new Set(selections.map((s) => s.recipeId))];
+    const recipes = await this.db.recipe.findMany({
+      where: { id: { in: recipeIds } },
+      select: {
+        id: true,
+        title: true,
+        servings: true,
+        ingredients: {
+          orderBy: { sortOrder: 'asc' },
+          include: { unit: true, ingredient: { select: { id: true, name: true } } },
+        },
+      },
+    });
+
+    const byId = new Map(recipes.map((recipe) => [recipe.id, recipe]));
+    const missing = recipeIds.filter((id) => !byId.has(id));
+    if (missing.length > 0) {
+      throw new NotFoundException(
+        `No recipe with id ${missing.length === 1 ? missing[0] : missing.join(', ')}.`,
+      );
+    }
+
+    const demand: DemandLine[] = [];
+    for (const selection of selections) {
+      const recipe = byId.get(selection.recipeId)!;
+
+      for (const line of recipe.ingredients) {
+        // Same skip rule as the meal-plan path: optional lines are not
+        // assumed used, and a line with no ingredient, quantity or unit
+        // cannot be shopped for.
+        if (line.optional || !line.ingredient || line.quantity === null || !line.unit) {
+          continue;
+        }
+
+        demand.push({
+          recipeId: recipe.id,
+          recipeTitle: recipe.title,
+          ingredientId: line.ingredient.id,
+          ingredientName: line.ingredient.name,
+          rawText: line.rawText,
+          quantity: scaleForServings(
+            line.quantity.toString(),
+            recipe.servings,
+            selection.servings,
+          ),
+          unit: toUnitDef(line.unit),
+        });
+      }
+    }
+
+    return { demand, recipeCount: recipes.length };
+  }
+
+  /** The shared tail of generation, once demand has been gathered by either path. */
+  private async finishGenerate(
+    demand: DemandLine[],
+    dto: { storeId?: number; includePars?: boolean },
+  ): Promise<ProposedItem[]> {
     const pars = dto.includePars === false ? [] : await this.parLines();
 
-    const [balances, ingredients, aisleOrder] = await Promise.all([
+    const plannedMealIds = new Set(demand.flatMap((line) => line.plannedMealId ?? []));
+
+    const [balances, openLists, ingredients, aisleOrder] = await Promise.all([
       this.balancesForGenerator(),
+      this.openLists(plannedMealIds),
       this.ingredientInfo(
         [...new Set([...demand.map((d) => d.ingredientId), ...pars.map((p) => p.ingredientId)])],
         dto.storeId ?? null,
@@ -187,40 +415,7 @@ export class ShoppingService {
       this.stores.aisleOrder(dto.storeId),
     ]);
 
-    return {
-      from: dto.from,
-      to: dto.to,
-      storeId: dto.storeId ?? null,
-      mealCount: meals.length,
-      items: generateProposal({ demand, pars, balances, ingredients, aisleOrder }),
-    };
-  }
-
-  /** Generates and saves, so the review screen can accept a proposal in one call. */
-  async create(dto: CreateListDto) {
-    const proposal = await this.generate(dto);
-
-    const list = await this.db.shoppingList.create({
-      data: {
-        name: dto.name?.trim() || `Shopping ${dto.from} to ${dto.to}`,
-        storeId: dto.storeId ?? null,
-        items: {
-          create: proposal.items.map((item) => ({
-            ingredientId: item.ingredientId,
-            quantity: item.quantity,
-            unitId: item.unit.id,
-            source: item.source,
-            sourcePlannedMealId: item.forMeals[0]?.plannedMealId ?? null,
-            brand: item.brand,
-            estimatedPrice: item.estimatedPrice,
-            unconvertible: item.unconvertible,
-          })),
-        },
-      } as never,
-      include: LIST_INCLUDE,
-    });
-
-    return withTotals(list);
+    return generateProposal({ demand, pars, balances, openLists, ingredients, aisleOrder });
   }
 
   async addItem(listId: number, dto: AddListItemDto) {
@@ -734,6 +929,60 @@ export class ShoppingService {
         { total: balance.total, unit: balance.unit },
       ]),
     );
+  }
+
+  /**
+   * The household's ACTIVE lists, read for what they mean to new demand.
+   *
+   * `ShoppingListItem` has no `householdId` of its own — it is reached only
+   * through its tenant-scoped parent `ShoppingList`, so this goes through
+   * `shoppingList.findMany` rather than querying items directly. Every item on
+   * an ACTIVE list is unreceived: `receive` flips the whole list to COMPLETED
+   * the moment anything on it is put away. So ticked lines count too.
+   */
+  private async openLists(plannedMealIds: ReadonlySet<number>): Promise<OpenLists> {
+    const lists = await this.db.shoppingList.findMany({
+      where: { status: ListStatus.ACTIVE },
+      select: {
+        items: {
+          where: { ingredientId: { not: null }, quantity: { not: null }, unitId: { not: null } },
+          select: {
+            id: true,
+            ingredientId: true,
+            quantity: true,
+            unit: true,
+            source: true,
+            sourcePlannedMealId: true,
+            unconvertible: true,
+            ingredient: { select: { gramsPerMl: true, gramsPerPiece: true } },
+          },
+        },
+      },
+    });
+
+    const rows = lists.map((list) =>
+      list.items.flatMap((item): OpenListRow[] => {
+        // Excluded by the query already; this narrows the nullable types.
+        if (!item.ingredientId || !item.quantity || !item.unit || !item.ingredient) return [];
+        return [
+          {
+            id: item.id,
+            ingredientId: item.ingredientId,
+            quantity: item.quantity.toString(),
+            unit: toUnitDef(item.unit),
+            physicals: {
+              gramsPerMl: item.ingredient.gramsPerMl?.toString() ?? null,
+              gramsPerPiece: item.ingredient.gramsPerPiece?.toString() ?? null,
+            },
+            source: item.source as ItemSource,
+            sourcePlannedMealId: item.sourcePlannedMealId,
+            unconvertible: item.unconvertible,
+          },
+        ];
+      }),
+    );
+
+    return readOpenLists(rows, plannedMealIds);
   }
 
   private async parLines() {

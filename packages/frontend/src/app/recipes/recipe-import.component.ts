@@ -16,6 +16,7 @@ import {
   validate,
 } from "@angular/forms/signals";
 import { Router } from "@angular/router";
+import { CdkDrag, CdkDropList } from "@angular/cdk/drag-drop";
 import { MatButtonModule } from "@angular/material/button";
 import { MatCardModule } from "@angular/material/card";
 import { MatFormFieldModule } from "@angular/material/form-field";
@@ -28,6 +29,9 @@ import { MatTooltipModule } from "@angular/material/tooltip";
 import { ApiService } from "../core/api.service";
 import { NotifyService } from "../core/notify.service";
 import { IngredientPickerComponent } from "../shared/ingredient-picker.component";
+import { MARKDOWN_HINT } from "../shared/markdown-hint";
+import { groupHeadingAt, moveGroupedRow, moveRow } from "../shared/reorder";
+import { ReorderHandleComponent } from "../shared/reorder-handle.component";
 import { RECIPE_TYPE_OPTIONS } from "../core/models";
 import type {
   Ingredient,
@@ -129,8 +133,11 @@ function blankLine(groupLabel: string): DraftLine {
 @Component({
   selector: "app-recipe-import",
   imports: [
+    CdkDrag,
+    CdkDropList,
     FormField,
     IngredientPickerComponent,
+    ReorderHandleComponent,
     MatButtonModule,
     MatCardModule,
     MatFormFieldModule,
@@ -217,7 +224,11 @@ function blankLine(groupLabel: string): DraftLine {
           </mat-form-field>
           <mat-form-field appearance="outline" class="meal">
             <mat-label>Meal</mat-label>
-            <mat-select [formField]="draftForm.recipeType">
+            <mat-select
+              multiple
+              [formField]="draftForm.recipeType"
+              (selectionChange)="onMealTypesChange($event.value)"
+            >
               @for (option of recipeTypeOptions; track option.value) {
                 <mat-option [value]="option.value">{{ option.label }}</mat-option>
               }
@@ -231,112 +242,129 @@ function blankLine(groupLabel: string): DraftLine {
           right. Correct anything it got wrong before saving.
         </p>
 
-        @for (row of draftForm.ingredients; track draftModel().ingredients[$index].key) {
+        <div cdkDropList cdkDropListLockAxis="y" (cdkDropListDropped)="moveLine($event.previousIndex, $event.currentIndex)">
           <!--
-            The sub-heading the parser found ("For the sauce"), shown whenever
-            it changes. Recipes read in groups, and without this the grouping is
-            invisible on the one screen where it could be checked before saving.
+            Keyed from the item, never by looking it up through $index: Angular
+            asks for old and new keys alike after the model has changed, so a
+            lookup gives the same answer for both and no row ever seems to move.
           -->
-          @if (groupHeadingAt($index); as heading) {
-            <h3 class="group">{{ heading }}</h3>
-          }
-
-          <mat-card
-            class="line"
-            [class.review]="draftModel().ingredients[$index].needsReview"
-          >
-            <mat-card-content class="line-grid">
-              <div class="raw">
-                @if (draftModel().ingredients[$index].rawText; as raw) {
-                  <code>{{ raw }}</code>
-                } @else {
-                  <span class="muted small">added by hand</span>
-                }
-                @if (draftModel().ingredients[$index].isRange) {
-                  <div class="hint warn-text">
-                    <mat-icon class="tiny">info</mat-icon>
-                    a range — took the lower amount
-                  </div>
-                }
-                @if (draftModel().ingredients[$index].inferredQuantity) {
-                  <div class="hint warn-text">
-                    <mat-icon class="tiny">info</mat-icon>
-                    no number given — read as one
-                  </div>
-                }
-                <div class="hint muted">
-                  <span [matTooltip]="matchHelp($index)">
-                    @if (draftModel().ingredients[$index].matchedName; as matched) {
-                      {{ matched }} · {{ matchLabel($index) }}
-                    } @else {
-                      {{ matchLabel($index) }}
-                    }
-                  </span>
-                </div>
-              </div>
-
-              <div class="parsed">
-                <div class="edit-grid">
-                  <app-ingredient-picker
-                    class="who"
-                    label="Ingredient"
-                    [allowCreate]="true"
-                    [initialText]="draftModel().ingredients[$index].name"
-                    (picked)="onPicked($index, $event)"
-                    (createRequested)="onCreate($index, $event)"
-                    (textChanged)="onTyped($index, $event)"
-                  />
-
-                  <mat-form-field appearance="outline" class="qty">
-                    <mat-label>Amount</mat-label>
-                    <input
-                      matInput
-                      inputmode="decimal"
-                      [formField]="row.quantity"
-                    />
-                    @if (firstError(row.quantity()); as message) {
-                      <mat-error>{{ message }}</mat-error>
-                    }
-                  </mat-form-field>
-
-                  <mat-form-field appearance="outline" class="unit">
-                    <mat-label>Unit</mat-label>
-                    <mat-select [formField]="row.unitId">
-                      <mat-option [value]="0">none</mat-option>
-                      @for (unit of units(); track unit.id) {
-                        <mat-option [value]="unit.id">{{ unit.name }}</mat-option>
+          @for (item of draftModel().ingredients; track item.key) {
+            @let row = draftForm.ingredients[$index];
+            <div cdkDrag>
+              <!--
+                The sub-heading the parser found ("For the sauce"), shown whenever
+                it changes. Recipes read in groups, and without this the grouping is
+                invisible on the one screen where it could be checked before saving.
+              -->
+              @if (headingAt($index); as heading) {
+                <h3 class="group">{{ heading }}</h3>
+              }
+              <div class="reorder-row">
+                <app-reorder-handle
+                  [label]="lineLabel($index)"
+                  [index]="$index"
+                  [count]="$count"
+                  (moved)="moveLine($index, $event)"
+                />
+                <mat-card
+                  class="line"
+                  [class.review]="draftModel().ingredients[$index].needsReview"
+                >
+                  <mat-card-content class="line-grid">
+                    <div class="raw">
+                      @if (draftModel().ingredients[$index].rawText; as raw) {
+                        <code>{{ raw }}</code>
+                      } @else {
+                        <span class="muted small">added by hand</span>
                       }
-                    </mat-select>
-                  </mat-form-field>
+                      @if (draftModel().ingredients[$index].isRange) {
+                        <div class="hint warn-text">
+                          <mat-icon class="tiny">info</mat-icon>
+                          a range — took the lower amount
+                        </div>
+                      }
+                      @if (draftModel().ingredients[$index].inferredQuantity) {
+                        <div class="hint warn-text">
+                          <mat-icon class="tiny">info</mat-icon>
+                          no number given — read as one
+                        </div>
+                      }
+                      <div class="hint muted">
+                        <span [matTooltip]="matchHelp($index)">
+                          @if (draftModel().ingredients[$index].matchedName; as matched) {
+                            {{ matched }} · {{ matchLabel($index) }}
+                          } @else {
+                            {{ matchLabel($index) }}
+                          }
+                        </span>
+                      </div>
+                    </div>
 
-                  <mat-form-field appearance="outline" class="prep">
-                    <mat-label>Preparation</mat-label>
-                    <input matInput [formField]="row.preparation" />
-                  </mat-form-field>
+                    <div class="parsed">
+                      <div class="edit-grid">
+                        <app-ingredient-picker
+                          class="who"
+                          label="Ingredient"
+                          [allowCreate]="true"
+                          [initialText]="draftModel().ingredients[$index].name"
+                          (picked)="onPicked($index, $event)"
+                          (createRequested)="onCreate($index, $event)"
+                          (textChanged)="onTyped($index, $event)"
+                        />
 
-                  <label class="optional">
-                    <input type="checkbox" [formField]="row.optional" />
-                    Optional
-                  </label>
+                        <mat-form-field appearance="outline" class="qty">
+                          <mat-label>Amount</mat-label>
+                          <input
+                            matInput
+                            inputmode="decimal"
+                            [formField]="row.quantity"
+                          />
+                          @if (firstError(row.quantity()); as message) {
+                            <mat-error>{{ message }}</mat-error>
+                          }
+                        </mat-form-field>
 
-                  <button
-                    mat-icon-button
-                    type="button"
-                    class="drop"
-                    [attr.aria-label]="'Remove ' + lineLabel($index)"
-                    [matTooltip]="'Remove ' + lineLabel($index)"
-                    (click)="removeLine($index)"
-                  >
-                    <mat-icon>close</mat-icon>
-                  </button>
-                </div>
-                @if (firstError(row.name()); as message) {
-                  <p class="warn-text small" role="alert">{{ message }}</p>
-                }
+                        <mat-form-field appearance="outline" class="unit">
+                          <mat-label>Unit</mat-label>
+                          <mat-select [formField]="row.unitId">
+                            <mat-option [value]="0">none</mat-option>
+                            @for (unit of units(); track unit.id) {
+                              <mat-option [value]="unit.id">{{ unit.name }}</mat-option>
+                            }
+                          </mat-select>
+                        </mat-form-field>
+
+                        <mat-form-field appearance="outline" class="prep">
+                          <mat-label>Preparation</mat-label>
+                          <input matInput [formField]="row.preparation" />
+                        </mat-form-field>
+
+                        <label class="optional">
+                          <input type="checkbox" [formField]="row.optional" />
+                          Optional
+                        </label>
+
+                        <button
+                          mat-icon-button
+                          type="button"
+                          class="drop"
+                          [attr.aria-label]="'Remove ' + lineLabel($index)"
+                          [matTooltip]="'Remove ' + lineLabel($index)"
+                          (click)="removeLine($index)"
+                        >
+                          <mat-icon>close</mat-icon>
+                        </button>
+                      </div>
+                      @if (firstError(row.name()); as message) {
+                        <p class="warn-text small" role="alert">{{ message }}</p>
+                      }
+                    </div>
+                  </mat-card-content>
+                </mat-card>
               </div>
-            </mat-card-content>
-          </mat-card>
-        }
+            </div>
+          }
+        </div>
 
         <button mat-stroked-button type="button" (click)="addLine()">
           <mat-icon>add</mat-icon>
@@ -344,28 +372,38 @@ function blankLine(groupLabel: string): DraftLine {
         </button>
 
         <h2>Method</h2>
-        @for (step of draftForm.steps; track draftModel().steps[$index].key) {
-          <div class="step">
-            <span class="step-number">{{ $index + 1 }}</span>
-            <mat-form-field appearance="outline" class="grow">
-              <mat-label>Step {{ $index + 1 }}</mat-label>
-              <textarea matInput rows="2" [formField]="step.text"></textarea>
-              @if (firstError(step.text()); as message) {
-                <mat-error>{{ message }}</mat-error>
-              }
-            </mat-form-field>
-            <button
-              mat-icon-button
-              type="button"
-              class="drop"
-              [attr.aria-label]="'Remove step ' + ($index + 1)"
-              [matTooltip]="'Remove step ' + ($index + 1)"
-              (click)="removeStep($index)"
-            >
-              <mat-icon>close</mat-icon>
-            </button>
-          </div>
-        }
+        <p class="muted small">{{ markdownHint }}</p>
+        <div cdkDropList cdkDropListLockAxis="y" (cdkDropListDropped)="moveStep($event.previousIndex, $event.currentIndex)">
+          @for (item of draftModel().steps; track item.key) {
+            @let step = draftForm.steps[$index];
+            <div class="step" cdkDrag>
+              <app-reorder-handle
+                [label]="'step ' + ($index + 1)"
+                [index]="$index"
+                [count]="$count"
+                (moved)="moveStep($index, $event)"
+              />
+              <span class="step-number">{{ $index + 1 }}</span>
+              <mat-form-field appearance="outline" class="grow">
+                <mat-label>Step {{ $index + 1 }}</mat-label>
+                <textarea matInput rows="2" [formField]="step.text"></textarea>
+                @if (firstError(step.text()); as message) {
+                  <mat-error>{{ message }}</mat-error>
+                }
+              </mat-form-field>
+              <button
+                mat-icon-button
+                type="button"
+                class="drop"
+                [attr.aria-label]="'Remove step ' + ($index + 1)"
+                [matTooltip]="'Remove step ' + ($index + 1)"
+                (click)="removeStep($index)"
+              >
+                <mat-icon>close</mat-icon>
+              </button>
+            </div>
+          }
+        </div>
 
         <button mat-stroked-button type="button" (click)="addStep()">
           <mat-icon>add</mat-icon>
@@ -418,6 +456,33 @@ function blankLine(groupLabel: string): DraftLine {
     }
     .line {
       margin-bottom: 0.5rem;
+    }
+    .reorder-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.25rem;
+    }
+    .reorder-row app-reorder-handle {
+      padding-top: 0.75rem;
+    }
+    .reorder-row .line {
+      flex: 1;
+      min-width: 0;
+    }
+    /* The gap a dragged row will drop into. */
+    .cdk-drag-placeholder {
+      opacity: 0.35;
+    }
+    /* Moves with its first line in the list, but is not part of what is dragged.
+       Hidden, not removed, so the row stays under the pointer. */
+    .cdk-drag-preview .group {
+      visibility: hidden;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .cdk-drag-animating,
+      .cdk-drop-list-dragging .cdk-drag:not(.cdk-drag-placeholder) {
+        transition: transform 200ms ease-out;
+      }
     }
     .line.review {
       border-left: 3px solid var(--mat-sys-error);
@@ -503,6 +568,9 @@ function blankLine(groupLabel: string): DraftLine {
       gap: 0.5rem;
       margin-bottom: 0.25rem;
     }
+    .step app-reorder-handle {
+      padding-top: 0.5rem;
+    }
     .step-number {
       padding-top: 1.15rem;
       min-width: 1.2rem;
@@ -554,17 +622,24 @@ export class RecipeImportComponent {
    * form does not open already showing errors on fields nobody has touched.
    */
   readonly recipeTypeOptions = RECIPE_TYPE_OPTIONS;
+  readonly markdownHint = MARKDOWN_HINT;
+
+  /**
+   * The meal-type selection as of the last change, so `onMealTypesChange` can
+   * tell what was just added — see that method.
+   */
+  private previousMealTypes: RecipeType[] = ["ANY"];
 
   readonly draftModel = signal<{
     title: string;
     servings: number;
-    recipeType: RecipeType;
+    recipeType: RecipeType[];
     ingredients: DraftLine[];
     steps: DraftStep[];
   }>({
     title: "",
     servings: 4,
-    recipeType: "ANY",
+    recipeType: ["ANY"],
     ingredients: [],
     steps: [],
   });
@@ -623,6 +698,28 @@ export class RecipeImportComponent {
     return state.errors().find((e) => e.message)?.message;
   }
 
+  /**
+   * ANY means "fits any meal" — pairing it with a specific one is
+   * contradictory, not a finer-grained choice. `[formField]` already wrote
+   * the raw toggled selection into the model by the time this fires, so
+   * picking a specific type while ANY was still selected leaves both
+   * present; this corrects it to whichever one was just added. An empty
+   * selection (every option deselected) falls back to ANY rather than
+   * showing a blank picker.
+   */
+  onMealTypesChange(selected: RecipeType[]): void {
+    const added = selected.find((type) => !this.previousMealTypes.includes(type));
+    let next = selected;
+    if (added === "ANY") next = ["ANY"];
+    else if (added !== undefined && selected.includes("ANY")) {
+      next = selected.filter((type) => type !== "ANY");
+    }
+    if (next.length === 0) next = ["ANY"];
+
+    this.previousMealTypes = next;
+    if (next !== selected) this.draftModel.update((m) => ({ ...m, recipeType: next }));
+  }
+
   parse(): void {
     // Gate on validity here rather than in a <form>: this submits from a
     // button, so there is no submit event for FormRoot to intercept.
@@ -645,10 +742,11 @@ export class RecipeImportComponent {
   /** Opens the review screen on a parse result, from a paste or an AI draft. */
   private applyParsed(result: ParseResult): void {
     this.parsed.set(result);
+    this.previousMealTypes = ["ANY"];
     this.draftModel.set({
       title: result.title ?? "",
       servings: result.servings ?? 4,
-      recipeType: "ANY",
+      recipeType: ["ANY"],
       ingredients: result.ingredients.map(lineFromParsed),
       steps: result.steps.map((step) => ({ key: nextKey++, text: step.text })),
     });
@@ -658,10 +756,11 @@ export class RecipeImportComponent {
 
   startOver(): void {
     this.parsed.set(null);
+    this.previousMealTypes = ["ANY"];
     this.draftModel.set({
       title: "",
       servings: 4,
-      recipeType: "ANY",
+      recipeType: ["ANY"],
       ingredients: [],
       steps: [],
     });
@@ -708,11 +807,14 @@ export class RecipeImportComponent {
   }
 
   onCreate(index: number, name: string): void {
+    // Found again by key: the row can be moved or removed before this answers.
+    const key = this.draftModel().ingredients[index]?.key;
     this.busy.set(true);
     this.api.createIngredient({ name }).subscribe({
       next: (created) => {
         this.busy.set(false);
-        this.updateRow(index, (row) => ({
+        const at = this.draftModel().ingredients.findIndex((row) => row.key === key);
+        this.updateRow(at, (row) => ({
           ...row,
           ingredientId: created.id,
           name: created.name,
@@ -732,20 +834,11 @@ export class RecipeImportComponent {
     });
   }
 
-  /**
-   * The sub-heading to print above this line, or "" for none.
-   *
-   * Only where the group changes, so a run of lines under "For the sauce" gets
-   * one heading rather than one each.
-   */
-  groupHeadingAt(index: number): string {
-    const lines = this.draftModel().ingredients;
-    const current = lines[index]?.groupLabel ?? "";
-    if (!current) return "";
-    return current === (lines[index - 1]?.groupLabel ?? "") ? "" : current;
+  headingAt(index: number): string {
+    return groupHeadingAt(this.draftModel().ingredients, index);
   }
 
-  /** Names a line for the remove button's label, falling back to its position. */
+  /** Names a line for its buttons, falling back to its position. */
   lineLabel(index: number): string {
     const line = this.draftModel().ingredients[index];
     const name = line?.name.trim() || line?.rawText.trim();
@@ -774,6 +867,17 @@ export class RecipeImportComponent {
       ...m,
       ingredients: m.ingredients.filter((_, i) => i !== index),
     }));
+  }
+
+  moveLine(from: number, to: number): void {
+    this.draftModel.update((m) => ({
+      ...m,
+      ingredients: moveGroupedRow(m.ingredients, from, to),
+    }));
+  }
+
+  moveStep(from: number, to: number): void {
+    this.draftModel.update((m) => ({ ...m, steps: moveRow(m.steps, from, to) }));
   }
 
   addStep(): void {

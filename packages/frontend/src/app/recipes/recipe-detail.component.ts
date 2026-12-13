@@ -17,9 +17,10 @@ import { SYSTEM_HOUSEHOLD_ID } from "@kitchen/shared-types";
 import { ApiService } from "../core/api.service";
 import { NotifyService } from "../core/notify.service";
 import { amountWithUnit, withoutLeadingAmount } from "../shared/format";
+import { MarkdownComponent } from "../shared/markdown.component";
 import { CookConfirmComponent } from "../plan/cook-confirm.component";
 import { recipeTypeLabel } from "../core/models";
-import type { Recipe, RecipeIngredient, CookReport } from "../core/models";
+import type { Recipe, RecipeIngredient, RecipeType, CookReport } from "../core/models";
 
 @Component({
   selector: "app-recipe-detail",
@@ -32,6 +33,7 @@ import type { Recipe, RecipeIngredient, CookReport } from "../core/models";
     MatProgressBarModule,
     MatTooltipModule,
     CookConfirmComponent,
+    MarkdownComponent,
   ],
   template: `
     @if (loading()) {
@@ -49,7 +51,7 @@ import type { Recipe, RecipeIngredient, CookReport } from "../core/models";
               }
             </h1>
             @if (r.description) {
-              <p class="muted">{{ r.description }}</p>
+              <app-markdown class="muted description" [text]="r.description" />
             }
           </div>
           <div class="row">
@@ -84,8 +86,8 @@ import type { Recipe, RecipeIngredient, CookReport } from "../core/models";
               {{ r.cookMinutes }} min cook</span
             >
           }
-          @if (r.recipeType !== "ANY") {
-            <span class="tag">{{ recipeTypeLabel(r.recipeType) }}</span>
+          @for (type of mealTypesToShow(r); track type) {
+            <span class="tag meal-tag">{{ recipeTypeLabel(type) }}</span>
           }
           @for (tag of r.tags; track tag.id) {
             <span class="tag">{{ tag.name }}</span>
@@ -191,12 +193,12 @@ import type { Recipe, RecipeIngredient, CookReport } from "../core/models";
             <h2>Method</h2>
             <ol class="steps">
               @for (step of r.steps; track step.id) {
-                <li>{{ step.text }}</li>
+                <li><app-markdown [text]="step.text" /></li>
               }
             </ol>
             @if (r.notes) {
               <h3>Notes</h3>
-              <p class="muted">{{ r.notes }}</p>
+              <app-markdown class="muted" [text]="r.notes" />
             }
           </section>
         </div>
@@ -249,6 +251,12 @@ import type { Recipe, RecipeIngredient, CookReport } from "../core/models";
       background: var(--mat-sys-secondary-container);
       color: var(--mat-sys-on-secondary-container);
     }
+    /* Distinguishes the meal-type badge from ordinary tag chips beside it. */
+    .meal-tag {
+      background: var(--mat-sys-tertiary-container);
+      color: var(--mat-sys-on-tertiary-container);
+      font-weight: 500;
+    }
     .tiny {
       font-size: 1rem;
       width: 1rem;
@@ -292,7 +300,9 @@ import type { Recipe, RecipeIngredient, CookReport } from "../core/models";
     }
     .steps li {
       margin-bottom: 0.75rem;
-      line-height: 1.5;
+    }
+    .description {
+      margin: 0.5rem 0;
     }
   `,
 })
@@ -306,6 +316,11 @@ export class RecipeDetailComponent {
 
   /** Exposed for the template. */
   readonly recipeTypeLabel = recipeTypeLabel;
+
+  /** ANY means "no restriction" — nothing worth badging. */
+  mealTypesToShow(recipe: Recipe): RecipeType[] {
+    return recipe.recipeType.filter((type) => type !== "ANY");
+  }
 
   /** Bound from the route by `withComponentInputBinding`. */
   readonly id = input.required<string>();

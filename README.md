@@ -466,7 +466,7 @@ npm run smoke      # in another
 scratch household and drives the real loop: paste a recipe and confirm the draft,
 scale it, stock the pantry, plan three dinners at double the servings, generate a
 list against a store with its own aisle order, tick items off with prices, receive
-them, cook a meal, and undo it. 51 checks, then it deletes the household it made.
+them, cook a meal, and undo it. 59 checks, then it deletes the household it made.
 
 **Over HTTP, deliberately.** Calling the services directly would re-test what the
 unit suites already cover and skip every seam that has actually broken here — DTO
@@ -595,15 +595,15 @@ four decimal places, which bounds any round-trip drift at 0.0001 of a unit.
 
 | Route | What it does |
 |---|---|
-| `/recipes` | The collection, searchable by title, description or an ingredient, with a Mine/Shared/All scope filter |
+| `/recipes` | The collection, searchable by title, description or an ingredient, with meal type, tag and Mine/Shared/All filters; tick some to build a shopping list |
 | `/recipes/import` | Paste-and-review — raw text beside the parse, with a picker on anything uncertain |
 | `/recipes/new`, `/recipes/:id/edit` | Write one by hand, or correct one already saved |
-| `/recipes/:id` | The recipe, with a serving scaler |
+| `/recipes/:id` | The recipe, with a serving scaler; description, steps and notes render as markdown |
 | `/pantry` | On-hand totals and every individual lot, with expiry warnings |
 | `/pantry/barcodes` | Optional category overrides for products (consensus is the default) |
 | `/plan` | The week grid; cook a meal from here, or undo one |
 | `/cook` | Both "what can I cook" tabs |
-| `/shopping` | Generate from the plan, tick off with prices, receive into the pantry (per-item location; undo put-away) |
+| `/shopping` | Generate from the plan or straight from recipes, tick off with prices, receive into the pantry (per-item location; undo put-away) |
 | `/settings` | Locations, stores, and (for an admin) the AI key |
 | `/settings/data` | Export everything the household owns as one JSON file, or restore it |
 
@@ -648,7 +648,7 @@ Under construction. Built so far:
 - [x] Meal planner — week calendar, cook-and-deduct, reversible cook sessions
 - [x] Paste-and-parse import — line classification, unit/ingredient matching, fuzzy fallback
 - [x] "What can I cook" — deterministic pantry match, plus the BYOK Claude tab
-- [x] Shopping lists — generation from the plan, aisle order, price capture, multi-location receive-to-pantry, undo put-away
+- [x] Shopping lists — generation from the plan or directly from recipes, aisle order, price capture, multi-location receive-to-pantry, undo put-away
 - [x] Angular frontend — auth, recipes, parse review, pantry, planner, cook, shopping
 - [x] Container build — backend and frontend images, `docker compose up` works from a
       clean clone, migrations and catalog seeding on boot
@@ -667,7 +667,7 @@ Under construction. Built so far:
 - [x] Clearing a physical value — a density or item weight can be taken away again, not
       only set
 - [x] End-to-end smoke run — `npm run smoke` walks paste → plan → shop → cook → undo
-      against the running API, 51 checks
+      against the running API, 59 checks
 - [x] [`docs/ERD.md`](docs/ERD.md) — the tables, the relationships, and which nullable columns are
       nullable on purpose
 - [x] Open Food Facts products — offline monthly mirror, barcode scan on pantry intake,
@@ -684,6 +684,7 @@ Under construction. Built so far:
       default for barcodes nobody has voted on yet
 - [x] Recipe sharing — publish to the shared catalog, copy one back to edit, with
       content-hash lineage and frozen archive rows so a `parentHash` always resolves
+- [x] Markdown in recipe descriptions, steps and notes — stored as typed, sanitized on display
 
 Not done yet, and worth knowing before you rely on it:
 

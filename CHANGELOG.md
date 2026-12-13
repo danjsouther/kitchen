@@ -4,6 +4,82 @@ Notable changes, newest first. Dates are the day the work landed.
 
 ## Unreleased
 
+## 0.7.0 (2026-12-12)
+
+### Added — Reorder a recipe's ingredients and steps (2026-12-12)
+
+Ingredients and steps can be dragged into a new order, both when editing a
+recipe and when checking a pasted one. Each row has a grip to drag by; with the
+grip focused, the up and down arrow keys do the same. An ingredient dragged in
+among the lines of another group, such as "For the sauce", joins that group.
+
+### Fixed — Editing a recipe keeps its ingredient groups (2026-12-12)
+
+Saving a recipe from the edit form used to drop its "For the sauce" headings.
+The form now shows them and saves them back. A group already lost this way has
+to be pasted in again.
+
+### Fixed — The smoke run works again (2026-12-12)
+
+`npm run smoke` had stopped partway through since the pantry endpoints began
+returning pages: it still expected a bare list. It reads the page now, and once
+more walks the whole paste, plan, shop, cook and undo loop.
+
+### Added — Markdown in recipe descriptions, steps and notes (2026-12-11)
+
+Bold, lists, links, headings, tables and `~~strikethrough~~` now display as
+formatting on the recipe page, with single line breaks kept as typed. Recipe
+cards show the description's words without the formatting. What is stored is
+still exactly the text that was typed.
+
+Some markdown is deliberately not honoured. A single `~` is left alone, because
+recipes use it for "about" and for ranges. Images show only their alt text and
+HTML shows as text, because a shared recipe is read by every household.
+
+The recipe form now says when notes run past the 5,000 characters the server
+accepts, or a description past 2,000, instead of failing to save unexplained.
+The frontend also has its first unit tests, run by `npm test`.
+
+### Fixed — Recipe notes keep their line breaks (2026-12-11)
+
+Notes written over several lines were saved intact but ran together into one
+paragraph on the recipe page. They now display with the line breaks and blank
+lines as typed, including on recipes saved before this change.
+
+### Added — Filter recipes by meal type, tags, and visibility (2026-08-25)
+
+The recipe browsing page now has three filters above the search box: meal
+type and tags are both multi-select, matching recipes with any of the
+selected values (a recipe marked "any" meal matches them all), and a visibility filter narrows to the shared catalog or
+the household's own recipes. A new `GET /recipes/tags` endpoint feeds the
+tag picker from the household's own tag catalog.
+
+### Changed — A recipe can suit more than one meal (2026-08-25)
+
+Recipe type is no longer a single choice: the meal picker on the recipe
+form and the paste-and-review screen is multi-select, so a recipe can be
+tagged both breakfast and brunch instead of picking one. Existing recipes
+keep their previous tag as a one-element list, and household exports written by
+earlier versions still restore. On the list and detail
+pages, the meal-type badge now renders visually distinct from ordinary
+tags and appears once per selected meal, ahead of the tag chips.
+
+### Added — Build a shopping list directly from recipes (2026-08-24)
+
+Recipes no longer have to go on the meal plan to reach a shopping list. The
+recipe browsing page now offers a checkbox per card and a servings stepper per
+selected recipe; the resulting demand can be previewed and either saved as a
+new list or merged onto an already-open one. Merging increments an existing
+line rather than duplicating it when the ingredient and unit already match.
+
+Generating a list for the same planned meals twice no longer buys everything
+twice: what an open list already holds for those meals is subtracted, so a
+week's shopping can be split across two stores. Anything on a list for some
+other recipe or meal is left out of that sum, since it is already spoken for,
+and so is pantry stock another recipe on an open list is using. Adding a
+recipe never changes a line that has already been ticked off; the extra goes on
+a line of its own.
+
 ## 0.6.0 (2026-08-24)
 
 ### Added — Steer AI cook suggestions with a free-text request (2026-08-24)

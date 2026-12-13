@@ -19,6 +19,7 @@ import {
 import { Router, RouterLink } from "@angular/router";
 import { firstValueFrom } from "rxjs";
 import { SYSTEM_HOUSEHOLD_ID } from "@kitchen/shared-types";
+import { CdkDrag, CdkDropList } from "@angular/cdk/drag-drop";
 import { MatButtonModule } from "@angular/material/button";
 import { MatCardModule } from "@angular/material/card";
 import { MatFormFieldModule } from "@angular/material/form-field";
@@ -31,11 +32,16 @@ import { ApiService } from "../core/api.service";
 import { NotifyService } from "../core/notify.service";
 import { IngredientPickerComponent } from "../shared/ingredient-picker.component";
 import { amountWithUnit, withoutLeadingAmount } from "../shared/format";
+import { MARKDOWN_HINT } from "../shared/markdown-hint";
+import { groupHeadingAt, moveGroupedRow, moveRow } from "../shared/reorder";
+import { ReorderHandleComponent } from "../shared/reorder-handle.component";
 import { RECIPE_TYPE_OPTIONS } from "../core/models";
 import type { Ingredient, RecipeType, RecipeWrite, Unit } from "../core/models";
 
 /** One ingredient line as the form holds it, before it becomes a payload. */
 interface IngredientRow {
+  /** Identity for `@for` tracking. By position, a moved row would swap fields with its neighbour. */
+  key: number;
   /** 0 when nothing in the catalog was chosen — the line still saves as text. */
   ingredientId: number;
   name: string;
@@ -44,6 +50,8 @@ interface IngredientRow {
   unitId: number;
   preparation: string;
   optional: boolean;
+  /** "For the sauce" — the sub-heading this line sits under, or "". */
+  groupLabel: string;
   /**
    * The line exactly as it is already stored, empty on a new row.
    *
@@ -65,17 +73,28 @@ interface IngredientRow {
 }
 
 interface StepRow {
+  key: number;
   text: string;
 }
 
-function blankIngredient(): IngredientRow {
+/** Monotonic source of `key`. Never reused, so a removed row cannot alias a new one. */
+let nextKey = 1;
+
+function blankStep(): StepRow {
+  return { key: nextKey++, text: "" };
+}
+
+/** A new line goes in the group it is being added below. */
+function blankIngredient(groupLabel = ""): IngredientRow {
   return {
+    key: nextKey++,
     ingredientId: 0,
     name: "",
     quantity: "",
     unitId: 0,
     preparation: "",
     optional: false,
+    groupLabel,
     rawText: "",
     seedName: "",
     seedQuantity: "",
@@ -101,9 +120,12 @@ function blankIngredient(): IngredientRow {
 @Component({
   selector: "app-recipe-form",
   imports: [
+    CdkDrag,
+    CdkDropList,
     FormField,
     FormRoot,
     IngredientPickerComponent,
+    ReorderHandleComponent,
     RouterLink,
     MatButtonModule,
     MatCardModule,
@@ -147,6 +169,10 @@ function blankIngredient(): IngredientRow {
                 rows="2"
                 [formField]="recipeForm.description"
               ></textarea>
+              <mat-hint>{{ markdownHint }}</mat-hint>
+              @if (firstError(recipeForm.description()); as message) {
+                <mat-error>{{ message }}</mat-error>
+              }
             </mat-form-field>
 
             <div class="grid">
@@ -185,7 +211,11 @@ function blankIngredient(): IngredientRow {
 
               <mat-form-field appearance="outline">
                 <mat-label>Meal</mat-label>
-                <mat-select [formField]="recipeForm.recipeType">
+                <mat-select
+                  multiple
+                  [formField]="recipeForm.recipeType"
+                  (selectionChange)="onMealTypesChange($event.value)"
+                >
                   @for (option of recipeTypeOptions; track option.value) {
                     <mat-option [value]="option.value">{{ option.label }}</mat-option>
                   }
@@ -210,71 +240,92 @@ function blankIngredient(): IngredientRow {
           <p class="warn-text small" role="alert">{{ message }}</p>
         }
 
-        @for (row of recipeForm.ingredients; track $index) {
-          <mat-card class="line">
-            <mat-card-content class="line-grid">
-              <app-ingredient-picker
-                class="who"
-                label="Ingredient"
-                [allowCreate]="true"
-                [initialText]="rows()[$index].name"
-                (picked)="onPicked($index, $event)"
-                (createRequested)="onCreate($index, $event)"
-                (textChanged)="onTyped($index, $event)"
-              />
-
-              <mat-form-field appearance="outline" class="qty">
-                <mat-label>Amount</mat-label>
-                <input matInput inputmode="decimal" [formField]="row.quantity" />
-                @if (firstError(row.quantity()); as message) {
-                  <mat-error>{{ message }}</mat-error>
-                }
-              </mat-form-field>
-
-              <mat-form-field appearance="outline" class="unit">
-                <mat-label>Unit</mat-label>
-                <mat-select [formField]="row.unitId">
-                  <mat-option [value]="0">none</mat-option>
-                  @for (unit of units(); track unit.id) {
-                    <mat-option [value]="unit.id">{{ unit.name }}</mat-option>
-                  }
-                </mat-select>
-              </mat-form-field>
-
-              <mat-form-field appearance="outline" class="prep">
-                <mat-label>Preparation</mat-label>
-                <input matInput [formField]="row.preparation" />
-                <mat-hint>finely chopped, at room temperature</mat-hint>
-              </mat-form-field>
-
-              <div class="row-actions">
-                <!--
-                  A native checkbox, not <mat-checkbox>: it compiles either way,
-                  but Signal Forms rejects the Material one at runtime with
-                  NG01914 — [formField] needs a real form control host.
-                -->
-                <label class="optional">
-                  <input type="checkbox" [formField]="row.optional" />
-                  Optional
-                </label>
-                <button
-                  mat-icon-button
-                  type="button"
-                  aria-label="Remove this ingredient"
-                  (click)="removeIngredient($index)"
-                >
-                  <mat-icon>close</mat-icon>
-                </button>
-              </div>
-
-              @if (firstError(row.name()); as message) {
-                <p class="warn-text small picker-error" role="alert">
-                  {{ message }}
-                </p>
+        <div cdkDropList cdkDropListLockAxis="y" (cdkDropListDropped)="moveIngredient($event.previousIndex, $event.currentIndex)">
+          <!--
+            Keyed from the item, never by looking it up through $index: Angular
+            asks for old and new keys alike after the model has changed, so a
+            lookup gives the same answer for both and no row ever seems to move.
+          -->
+          @for (item of rows(); track item.key) {
+            @let row = recipeForm.ingredients[$index];
+            <div cdkDrag>
+              @if (headingAt($index); as heading) {
+                <h3 class="group">{{ heading }}</h3>
               }
-            </mat-card-content>
-          </mat-card>
-        }
+              <div class="reorder-row">
+                <app-reorder-handle
+                  [label]="rowLabel($index)"
+                  [index]="$index"
+                  [count]="$count"
+                  (moved)="moveIngredient($index, $event)"
+                />
+                <mat-card class="line">
+                  <mat-card-content class="line-grid">
+                    <app-ingredient-picker
+                      class="who"
+                      label="Ingredient"
+                      [allowCreate]="true"
+                      [initialText]="rows()[$index].name"
+                      (picked)="onPicked($index, $event)"
+                      (createRequested)="onCreate($index, $event)"
+                      (textChanged)="onTyped($index, $event)"
+                    />
+
+                    <mat-form-field appearance="outline" class="qty">
+                      <mat-label>Amount</mat-label>
+                      <input matInput inputmode="decimal" [formField]="row.quantity" />
+                      @if (firstError(row.quantity()); as message) {
+                        <mat-error>{{ message }}</mat-error>
+                      }
+                    </mat-form-field>
+
+                    <mat-form-field appearance="outline" class="unit">
+                      <mat-label>Unit</mat-label>
+                      <mat-select [formField]="row.unitId">
+                        <mat-option [value]="0">none</mat-option>
+                        @for (unit of units(); track unit.id) {
+                          <mat-option [value]="unit.id">{{ unit.name }}</mat-option>
+                        }
+                      </mat-select>
+                    </mat-form-field>
+
+                    <mat-form-field appearance="outline" class="prep">
+                      <mat-label>Preparation</mat-label>
+                      <input matInput [formField]="row.preparation" />
+                      <mat-hint>finely chopped, at room temperature</mat-hint>
+                    </mat-form-field>
+
+                    <div class="row-actions">
+                      <!--
+                        A native checkbox, not <mat-checkbox>: it compiles either way,
+                        but Signal Forms rejects the Material one at runtime with
+                        NG01914 — [formField] needs a real form control host.
+                      -->
+                      <label class="optional">
+                        <input type="checkbox" [formField]="row.optional" />
+                        Optional
+                      </label>
+                      <button
+                        mat-icon-button
+                        type="button"
+                        aria-label="Remove this ingredient"
+                        (click)="removeIngredient($index)"
+                      >
+                        <mat-icon>close</mat-icon>
+                      </button>
+                    </div>
+
+                    @if (firstError(row.name()); as message) {
+                      <p class="warn-text small picker-error" role="alert">
+                        {{ message }}
+                      </p>
+                    }
+                  </mat-card-content>
+                </mat-card>
+              </div>
+            </div>
+          }
+        </div>
 
         <button mat-stroked-button type="button" (click)="addIngredient()">
           <mat-icon>add</mat-icon>
@@ -282,26 +333,36 @@ function blankIngredient(): IngredientRow {
         </button>
 
         <h2>Method</h2>
-        @for (step of recipeForm.steps; track $index) {
-          <div class="step">
-            <span class="step-number">{{ $index + 1 }}</span>
-            <mat-form-field appearance="outline" class="grow">
-              <mat-label>Step {{ $index + 1 }}</mat-label>
-              <textarea matInput rows="2" [formField]="step.text"></textarea>
-              @if (firstError(step.text()); as message) {
-                <mat-error>{{ message }}</mat-error>
-              }
-            </mat-form-field>
-            <button
-              mat-icon-button
-              type="button"
-              aria-label="Remove this step"
-              (click)="removeStep($index)"
-            >
-              <mat-icon>close</mat-icon>
-            </button>
-          </div>
-        }
+        <p class="muted small">{{ markdownHint }}</p>
+        <div cdkDropList cdkDropListLockAxis="y" (cdkDropListDropped)="moveStep($event.previousIndex, $event.currentIndex)">
+          @for (item of model().steps; track item.key) {
+            @let step = recipeForm.steps[$index];
+            <div class="step" cdkDrag>
+              <app-reorder-handle
+                [label]="'step ' + ($index + 1)"
+                [index]="$index"
+                [count]="$count"
+                (moved)="moveStep($index, $event)"
+              />
+              <span class="step-number">{{ $index + 1 }}</span>
+              <mat-form-field appearance="outline" class="grow">
+                <mat-label>Step {{ $index + 1 }}</mat-label>
+                <textarea matInput rows="2" [formField]="step.text"></textarea>
+                @if (firstError(step.text()); as message) {
+                  <mat-error>{{ message }}</mat-error>
+                }
+              </mat-form-field>
+              <button
+                mat-icon-button
+                type="button"
+                aria-label="Remove this step"
+                (click)="removeStep($index)"
+              >
+                <mat-icon>close</mat-icon>
+              </button>
+            </div>
+          }
+        </div>
 
         <button mat-stroked-button type="button" (click)="addStep()">
           <mat-icon>add</mat-icon>
@@ -336,6 +397,10 @@ function blankIngredient(): IngredientRow {
             <mat-form-field appearance="outline" class="full">
               <mat-label>Notes</mat-label>
               <textarea matInput rows="3" [formField]="recipeForm.notes"></textarea>
+              <mat-hint>{{ markdownHint }}</mat-hint>
+              @if (firstError(recipeForm.notes()); as message) {
+                <mat-error>{{ message }}</mat-error>
+              }
             </mat-form-field>
           </mat-card-content>
         </mat-card>
@@ -378,6 +443,39 @@ function blankIngredient(): IngredientRow {
     .line {
       margin-bottom: 0.5rem;
     }
+    .reorder-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.25rem;
+    }
+    .reorder-row app-reorder-handle {
+      padding-top: 0.75rem;
+    }
+    .reorder-row .line {
+      flex: 1;
+      min-width: 0;
+    }
+    /* The gap a dragged row will drop into. */
+    .cdk-drag-placeholder {
+      opacity: 0.35;
+    }
+    /* Moves with its first line in the list, but is not part of what is dragged.
+       Hidden, not removed, so the row stays under the pointer. */
+    .cdk-drag-preview .group {
+      visibility: hidden;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .cdk-drag-animating,
+      .cdk-drop-list-dragging .cdk-drag:not(.cdk-drag-placeholder) {
+        transition: transform 200ms ease-out;
+      }
+    }
+    .group {
+      font-size: 0.95rem;
+      font-weight: 500;
+      margin: 1rem 0 0.35rem;
+      color: var(--mat-sys-on-surface-variant);
+    }
     .line-grid {
       display: grid;
       grid-template-columns: minmax(12rem, 2fr) 6rem 8rem minmax(10rem, 1fr) auto;
@@ -419,6 +517,9 @@ function blankIngredient(): IngredientRow {
       gap: 0.5rem;
       margin-bottom: 0.25rem;
     }
+    .step app-reorder-handle {
+      padding-top: 0.5rem;
+    }
     .step-number {
       padding-top: 1.15rem;
       min-width: 1.2rem;
@@ -459,6 +560,7 @@ export class RecipeFormComponent {
   readonly loading = signal(false);
   readonly error = signal("");
   readonly recipeTypeOptions = RECIPE_TYPE_OPTIONS;
+  readonly markdownHint = MARKDOWN_HINT;
 
   /**
    * The owning household of the recipe being edited, `null` on `/recipes/new`.
@@ -470,22 +572,28 @@ export class RecipeFormComponent {
   private ownerHouseholdId: number | null = null;
 
   /**
+   * The meal-type selection as of the last change, so `onMealTypesChange` can
+   * tell what was just added — see that method.
+   */
+  private previousMealTypes: RecipeType[] = ["ANY"];
+
+  /**
    * Ids are 0 rather than null where nothing is chosen, and every text field
    * starts as "" — Signal Forms requires non-null initial values throughout.
    */
-  private readonly model = signal({
+  protected readonly model = signal({
     title: "",
     description: "",
     servings: 4,
     prepMinutes: 0,
     cookMinutes: 0,
-    recipeType: "ANY" as RecipeType,
+    recipeType: ["ANY"] as RecipeType[],
     sourceNote: "",
     sourceUrl: "",
     notes: "",
     tags: "",
     ingredients: [blankIngredient()] as IngredientRow[],
-    steps: [{ text: "" }] as StepRow[],
+    steps: [blankStep()] as StepRow[],
   });
 
   /** The ingredient rows as values, for the pickers' text. */
@@ -495,6 +603,7 @@ export class RecipeFormComponent {
     required(path.title, { message: "A title is required." });
     maxLength(path.title, 200, { message: "That title is too long." });
     maxLength(path.description, 2000, { message: "That description is too long." });
+    maxLength(path.notes, 5000, { message: "Those notes are too long." });
 
     min(path.servings, 1, { message: "It has to serve at least one." });
     max(path.servings, 1000, { message: "That is more than the API will take." });
@@ -578,6 +687,7 @@ export class RecipeFormComponent {
     this.api.recipe(id).subscribe({
       next: (recipe) => {
         this.ownerHouseholdId = recipe.householdId;
+        this.previousMealTypes = recipe.recipeType;
         this.model.set({
           title: recipe.title,
           description: recipe.description ?? "",
@@ -601,19 +711,21 @@ export class RecipeFormComponent {
               line.ingredient?.name ??
               withoutLeadingAmount(line.rawText, line.quantity, line.unit);
             return {
+              key: nextKey++,
               ingredientId: line.ingredient?.id ?? 0,
               name,
               quantity: line.quantity ?? "",
               unitId: line.unit?.id ?? 0,
               preparation: line.preparation ?? "",
               optional: line.optional,
+              groupLabel: line.groupLabel ?? "",
               rawText: line.rawText,
               seedName: name,
               seedQuantity: line.quantity ?? "",
               seedUnitId: line.unit?.id ?? 0,
             };
           }),
-          steps: recipe.steps.map((step) => ({ text: step.text })),
+          steps: recipe.steps.map((step) => ({ key: nextKey++, text: step.text })),
         });
 
         // Clears touched and dirty along with the value, so an edit screen does
@@ -637,10 +749,35 @@ export class RecipeFormComponent {
     return state.errors().find((e) => e.message)?.message;
   }
 
+  /**
+   * ANY means "fits any meal" — pairing it with a specific one is
+   * contradictory, not a finer-grained choice. `[formField]` already wrote
+   * the raw toggled selection into the model by the time this fires, so
+   * picking a specific type while ANY was still selected leaves both
+   * present; this corrects it to whichever one was just added. An empty
+   * selection (every option deselected) falls back to ANY rather than
+   * showing a blank picker.
+   */
+  onMealTypesChange(selected: RecipeType[]): void {
+    const added = selected.find((type) => !this.previousMealTypes.includes(type));
+    let next = selected;
+    if (added === "ANY") next = ["ANY"];
+    else if (added !== undefined && selected.includes("ANY")) {
+      next = selected.filter((type) => type !== "ANY");
+    }
+    if (next.length === 0) next = ["ANY"];
+
+    this.previousMealTypes = next;
+    if (next !== selected) this.model.update((m) => ({ ...m, recipeType: next }));
+  }
+
   addIngredient(): void {
     this.model.update((m) => ({
       ...m,
-      ingredients: [...m.ingredients, blankIngredient()],
+      ingredients: [
+        ...m.ingredients,
+        blankIngredient(m.ingredients.at(-1)?.groupLabel),
+      ],
     }));
   }
 
@@ -651,8 +788,24 @@ export class RecipeFormComponent {
     }));
   }
 
+  moveIngredient(from: number, to: number): void {
+    this.model.update((m) => ({
+      ...m,
+      ingredients: moveGroupedRow(m.ingredients, from, to),
+    }));
+  }
+
+  headingAt(index: number): string {
+    return groupHeadingAt(this.rows(), index);
+  }
+
+  /** Names a row for its handle, falling back to its position. */
+  rowLabel(index: number): string {
+    return this.rows()[index]?.name.trim() || `ingredient ${index + 1}`;
+  }
+
   addStep(): void {
-    this.model.update((m) => ({ ...m, steps: [...m.steps, { text: "" }] }));
+    this.model.update((m) => ({ ...m, steps: [...m.steps, blankStep()] }));
   }
 
   removeStep(index: number): void {
@@ -660,6 +813,10 @@ export class RecipeFormComponent {
       ...m,
       steps: m.steps.filter((_, i) => i !== index),
     }));
+  }
+
+  moveStep(from: number, to: number): void {
+    this.model.update((m) => ({ ...m, steps: moveRow(m.steps, from, to) }));
   }
 
   onPicked(index: number, item: Ingredient): void {
@@ -684,11 +841,14 @@ export class RecipeFormComponent {
   }
 
   onCreate(index: number, name: string): void {
+    // Found again by key: the row can be moved or removed before this answers.
+    const key = this.model().ingredients[index]?.key;
     this.busy.set(true);
     this.api.createIngredient({ name }).subscribe({
       next: (created) => {
         this.busy.set(false);
-        this.updateRow(index, (row) => ({
+        const at = this.model().ingredients.findIndex((row) => row.key === key);
+        this.updateRow(at, (row) => ({
           ...row,
           ingredientId: created.id,
           name: created.name,
@@ -741,6 +901,7 @@ export class RecipeFormComponent {
           ...(row.preparation.trim()
             ? { preparation: row.preparation.trim() }
             : {}),
+          ...(row.groupLabel ? { groupLabel: row.groupLabel } : {}),
           optional: row.optional,
         })),
         steps: value.steps.map((step) => ({ text: step.text.trim() })),

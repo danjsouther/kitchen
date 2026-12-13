@@ -40,12 +40,11 @@ tier.
   ```
 ```
 
-A completed item is checked off and kept, never deleted — its block gets a
-`Done:` paragraph appended describing what shipped and what was deliberately
-left out and why:
+A completed item is checked off and its block gets a `Done:` paragraph
+appended describing what shipped and what was deliberately left out and why:
 
 ```markdown
-- [x] **A completed item stays, checked off**
+- [x] **A completed item, checked off**
   ```
   Original ask goes here, unedited.
 
@@ -53,6 +52,12 @@ left out and why:
   to dig through git log. Call out anything deliberately NOT done and why.
   ```
 ```
+
+That checked-off state is temporary, not permanent history: once the work has
+actually shipped in a release (a `Release X.Y.Z.` commit has landed on top of
+it — merged to `dev` is not enough), delete the entry from the file entirely
+rather than leaving it as a growing decision log. Before deleting, confirm
+with `git log` that a release commit is reachable after the feature commit(s).
 
 ## Rules
 
@@ -72,8 +77,10 @@ left out and why:
 5. **Flag adjacent things that are already solved**, so nobody re-proposes
    them. If research turns up an endpoint/feature that already covers part of
    the ask, say so explicitly and scope the entry down to the real gap.
-6. **Never delete a checked-off entry.** It's a lightweight decision log, not
-   just a task list — history has value.
+6. **Delete an entry once it has shipped in a release**, not merely once
+   merged to `dev`. Until then, a merged fix stays checked off with its
+   `Done:` block — that's the working decision log for what's in flight but
+   not yet released.
 
 ## When adding a new entry
 
