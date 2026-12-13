@@ -6,6 +6,19 @@ Notable changes, newest first. Dates are the day the work landed.
 
 ## 0.7.0 (2026-12-12)
 
+### Added — Reorder a recipe's ingredients and steps (2026-12-12)
+
+Ingredients and steps can be dragged into a new order, both when editing a
+recipe and when checking a pasted one. Each row has a grip to drag by; with the
+grip focused, the up and down arrow keys do the same. An ingredient dragged in
+among the lines of another group, such as "For the sauce", joins that group.
+
+### Fixed — Editing a recipe keeps its ingredient groups (2026-12-12)
+
+Saving a recipe from the edit form used to drop its "For the sauce" headings.
+The form now shows them and saves them back. A group already lost this way has
+to be pasted in again.
+
 ### Fixed — The smoke run works again (2026-12-12)
 
 `npm run smoke` had stopped partway through since the pantry endpoints began
