@@ -52,3 +52,21 @@ body {
 
 .warn-text { color: var(--mat-sys-error); }
 .ok-text { color: var(--mat-sys-tertiary); }
+
+/*
+ * Text boxes grow to show everything in them, however the text got there.
+ * `field-sizing: content` ignores the `rows` attribute, so the starting height
+ * has to be given here: two lines unless a box asks for more.
+ */
+textarea.mat-mdc-input-element {
+  field-sizing: content;
+  min-height: 2lh;
+
+  &[rows="3"] { min-height: 3lh; }
+  &[rows="16"] { min-height: 16lh; }
+}
+
+/* Nothing left to drag for. Older browsers keep the handle. */
+@supports (field-sizing: content) {
+  textarea.mat-mdc-input-element.mat-mdc-form-field-textarea-control { resize: none; }
+}
